@@ -1201,6 +1201,13 @@ task("preflight-easy-memory")
         description = "Run local EasyMem+ASan preflight smoke with logs"
     }
     on_run(function ()
+        -- macOS ASan can deadlock in dyld before main(); CI remains authoritative.
+        -- Compatible toolchains may opt in with LUNET_FORCE_ASAN_PREFLIGHT=1.
+        if is_host("macosx") and os.getenv("LUNET_FORCE_ASAN_PREFLIGHT") ~= "1" then
+            print("Skipping EasyMem+ASan preflight on macOS: the local toolchain deadlocks before main(); CI remains authoritative.")
+            print("Set LUNET_FORCE_ASAN_PREFLIGHT=1 to run it with a compatible toolchain.")
+            return
+        end
         local ops = os.getenv("LIGHT_DB_STRESS_OPS") or "20"
         local logdir = lunet_new_logdir(os, "easy_memory_preflight")
         print("EasyMem preflight logs: " .. logdir)

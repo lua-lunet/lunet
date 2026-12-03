@@ -262,10 +262,18 @@ jobs:
     - name: Setup Rust toolchain
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache cargo artifacts
+    - name: Cache Rust extension artifacts
       uses: Swatinem/rust-cache@v2
       with:
-        shared-key: ${{ runner.os }}-rust-ext
+        shared-key: ${{ runner.os }}-rust-ext-release-debug-${{ hashFiles('ext/lnt_shared/Cargo.toml', 'ext/lnt_shared/Cargo.lock', 'ext/jsonic/Cargo.toml', 'ext/jsonic/Cargo.lock') }}
+        workspaces: |
+          ext/lnt_shared -> target
+          ext/jsonic -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST"
 
     - name: Build Rust ext modules
       shell: bash
@@ -310,6 +318,35 @@ jobs:
       if: runner.os == 'macOS'
       run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=$(brew --prefix libsodium)/lib" >> "$GITHUB_ENV"
 
+    - name: Fingerprint static libsodium
+      id: sodium-fingerprint
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" == "Linux" ]]; then
+          archive="$RUNNER_TEMP/libsodium/lib/libsodium.a"
+          if [[ ! -f "$archive" ]]; then
+            archive="/tmp/libsodium/lib/libsodium.a"
+          fi
+        elif [[ "$RUNNER_OS" == "macOS" ]]; then
+          archive="$(brew --prefix libsodium)/lib/libsodium.a"
+        else
+          archive="$GITHUB_WORKSPACE/vcpkg/installed/x64-windows/lib/libsodium.lib"
+        fi
+        test -f "$archive"
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          hash=$(shasum -a 256 "$archive" | awk '{print $1}')
+        else
+          hash=$(sha256sum "$archive" | awk '{print $1}')
+        fi
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Cache PAXE target
+      uses: actions/cache@v4
+      with:
+        path: ext/paxe/target
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.95.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+
     # PAXE (ext/paxe): the C ABI cdylib. The protocol core is vendored
     # byte-exact from the upstream release tag at ext/paxe/paxe-core
     # (see ext/paxe/paxe-core.version), so the Rust build needs no network
@@ -323,7 +360,9 @@ jobs:
     # not from --manifest-path.
     - name: Build PAXE Rust crate
       working-directory: ext/paxe
-      run: cargo build --release
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo build --release --offline --locked
 
     # This crate's tests — the FFI boundary ones — run here, after the
     # toolchain and dependencies are in place and before the artefact is
@@ -338,7 +377,9 @@ jobs:
     # The Lua-side spec still exercises the real cdylib on every run.
     - name: Test PAXE Rust crate
       working-directory: ext/paxe
-      run: cargo test
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo test --offline --locked
 
     # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
     # confirm the artefact under the expected per-platform name rather than
@@ -355,20 +396,36 @@ jobs:
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
 
+    - name: Cache crypto artifacts
+      uses: Swatinem/rust-cache@v2
+      env:
+        CARGO_NET_OFFLINE: "true"
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
+
     # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
     # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Same fully-offline story as paxe; zero crate dependencies. The crate
-    # pins its own toolchain, so cargo must run with the crate dir as cwd
-    # (rustup resolves rust-toolchain.toml from the cwd).
+    # Same fully-offline story as paxe; zero crate dependencies. It uses the
+    # job's active Rust toolchain, with the crate directory as cwd.
     - name: Build crypto Rust crate
       working-directory: ext/crypto
-      run: cargo build --release
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo build --release --offline --locked
 
     # The crate's FFI known-answer tests, mirroring the paxe step above:
     # stop the job on a wrong primitive before a bad cdylib is packaged.
     - name: Test crypto Rust crate
       working-directory: ext/crypto
-      run: cargo test
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo test --offline --locked
 
     # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
     # prefix on Windows).

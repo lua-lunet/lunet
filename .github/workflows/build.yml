@@ -34,6 +34,11 @@ on:
         required: false
         default: false
         type: boolean
+      require_warm_caches:
+        description: 'Require exact Linux libsodium and Lua QA cache hits'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -172,8 +177,36 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -292,7 +325,7 @@ jobs:
         cargo test --manifest-path ext/jsonic/Cargo.toml
 
     # On Linux, contributing/deps/sodium-src.sh installs a source-built
-    # libsodium (1.0.22) to /tmp/libsodium so the PAXE cdylib gets
+    # libsodium (1.0.22) to the runner temp directory so the PAXE cdylib gets
     # AES-256-GCM on ARM64 (libsodium <1.0.20 lacks ARM Crypto Extensions
     # support, and 1.0.21 does not compile on aarch64 with GCC). macOS gets
     # Homebrew 1.0.22; Windows gets vcpkg's. The env var is the priority-1
@@ -301,7 +334,7 @@ jobs:
     # the core's link directives.
     - name: Set PAXE libsodium path (Linux)
       if: runner.os == 'Linux'
-      run: echo "PAXE_SODIUM_LIB_DIR=/tmp/libsodium/lib" >> "$GITHUB_ENV"
+      run: echo "PAXE_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
 
     # ext/crypto links its own STATIC libsodium through its build.rs
     # (zero crate dependencies): LUNET_CRYPTO_SODIUM_LIB_DIR is the
@@ -312,7 +345,7 @@ jobs:
     # the paxe build already requires.
     - name: Set crypto libsodium path (Linux)
       if: runner.os == 'Linux'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=/tmp/libsodium/lib" >> "$GITHUB_ENV"
+      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
 
     - name: Set crypto libsodium path (macOS)
       if: runner.os == 'macOS'
@@ -1065,7 +1098,33 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Run socket regression suite
@@ -1095,8 +1154,36 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1147,8 +1234,36 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1282,6 +1397,19 @@ jobs:
       uses: xmake-io/github-action-setup-xmake@v1
       with:
         xmake-version: "3.1.2"
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Lua QA cache
+      if: inputs.require_warm_caches == true
+      env:
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install QA deps
       run: |
         bash contributing/deps/debian.sh --ci --qa-only

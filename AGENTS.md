@@ -68,7 +68,7 @@ is deliberately deferred.
 
 Before creating or announcing a release:
 
-1. **Tag-triggered CI only:** Release tags (`v*`) must go through GitHub Actions builds (Linux/macOS/Windows). Do not handcraft a release from local output.
+1. **Tag-triggered CI only:** Release tags (`v*`) must go through GitHub Actions builds (Linux/macOS/Windows). Do not handcraft a release from local output. The release workflow runs the ASan + easy-memory fuzz job in parallel with the build jobs, and `publish-unix` depends on it; the standalone fuzz workflow is manual-only.
 2. **Assets required:** The release must include all eight archives:
    - `lunet-linux-amd64.tar.gz`
    - `lunet-linux-arm64.tar.gz`

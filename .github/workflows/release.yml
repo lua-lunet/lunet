@@ -326,7 +326,7 @@ jobs:
       env:
         CARGO_NET_OFFLINE: "true"
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs') }}-${{ steps.sodium-fingerprint.outputs.hash }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -704,7 +704,7 @@ jobs:
       env:
         CARGO_NET_OFFLINE: "true"
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs') }}-${{ steps.sodium-fingerprint.outputs.hash }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true

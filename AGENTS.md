@@ -110,14 +110,16 @@ Before creating or announcing a release:
    required status checks on `main`, and clearing them needs a repo deepclean
    deferred until closer to 1.0.0. GitHub Actions is the only build signal.
 
-**Branch protection:** `main` requires the GitHub Actions build, embed-scripts,
-easy-memory and lua-qa checks across Linux/macOS/Windows, with `strict` set so a
-branch must be up to date before it merges. `Publish release` is deliberately
-*not* required, because it is skipped on non-tag pushes and a skipped required
-check would deadlock every merge. Without these, a PR with auto-merge enabled
-merges instantly and its CI jobs die at checkout with
-`couldn't find remote ref refs/pull/<n>/merge`, which is how a merge can land
-with no CI signal at all.
+**Branch protection:** `main` requires the single aggregate `Build gate` check,
+with `strict` set so a branch must be up to date before it merges. The gate runs
+the full build, embed-scripts, easy-memory and lua-qa matrix for code changes;
+documentation-only changes skip those expensive jobs and still receive a
+successful required check. Pages runs only for documentation paths and deploys
+only from `main`. `Publish release` is deliberately *not* required, because it
+is skipped on non-tag pushes and a skipped required check would deadlock every
+merge. Without the aggregate gate, a PR with auto-merge enabled can merge
+instantly while its CI jobs later die at checkout with
+`couldn't find remote ref refs/pull/<n>/merge`.
 
 ## Example Application
 

@@ -42,9 +42,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-changes:
+    name: Detect documentation-only changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          elif [[ "${{ github.event_name }}" == "push" ]]; then
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          else
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            base="$(git merge-base origin/main "$head" 2>/dev/null || true)"
+          fi
+          if [[ -z "$base" ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          mapfile -t files < <(git diff --name-only "$base" "$head")
+          docs_only=true
+          for file in "${files[@]}"; do
+            case "$file" in
+              docs/*|*.md|book.toml|.github/workflows/pages.yml|bin/check_docs_links.lua) ;;
+              *) docs_only=false; break ;;
+            esac
+          done
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   setup-matrix:
     name: Setup build matrix
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
@@ -93,8 +138,10 @@ jobs:
 
   build:
     name: ${{ matrix.os }}
-    needs: setup-matrix
+    needs: [detect-changes, setup-matrix]
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
@@ -930,7 +977,10 @@ jobs:
   # the release archives can never pick up debug binaries.
   stress:
     name: Socket regression suite (xmake stress)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -951,6 +1001,8 @@ jobs:
 
   embed-scripts:
     name: Embed scripts smoke (${{ matrix.os }})
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -992,7 +1044,10 @@ jobs:
 
   easy-memory:
     name: EasyMem QA (${{ matrix.os }})
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
@@ -1133,7 +1188,10 @@ jobs:
 
   lua-qa:
     name: Lua QA (luacheck + C lint)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: Install xmake
@@ -1150,11 +1208,45 @@ jobs:
     - name: xmake check-types
       run: xmake check-types
 
+  build-gate:
+    name: Build gate
+    needs: [detect-changes, setup-matrix, build, stress, embed-scripts, easy-memory, lua-qa]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate required results
+        env:
+          DETECT: ${{ needs.detect-changes.result }}
+          DOCS_ONLY: ${{ needs.detect-changes.outputs.docs_only }}
+          SETUP: ${{ needs.setup-matrix.result }}
+          BUILD: ${{ needs.build.result }}
+          STRESS: ${{ needs.stress.result }}
+          EMBED: ${{ needs.embed-scripts.result }}
+          EASYMEM: ${{ needs.easy-memory.result }}
+          LUAQA: ${{ needs.lua-qa.result }}
+        run: |
+          if [[ "$DETECT" != "success" ]]; then
+            echo "Change detection failed: $DETECT"
+            exit 1
+          fi
+          if [[ "$DOCS_ONLY" == "true" ]]; then
+            echo "Documentation-only change; expensive build jobs skipped."
+            exit 0
+          fi
+          for result in "$SETUP" "$BUILD" "$STRESS" "$EMBED" "$EASYMEM" "$LUAQA"; do
+            if [[ "$result" != "success" ]]; then
+              echo "Required job result: $result"
+              exit 1
+            fi
+          done
+
   publish-release:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.ref, 'v'))
-    needs: [build, embed-scripts, easy-memory, lua-qa, stress]
+    if: (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.ref, 'v'))) && needs.detect-changes.outputs.docs_only != 'true'
+    needs: [detect-changes, build, embed-scripts, easy-memory, lua-qa, stress]
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
     steps:
     - name: Checkout
       uses: actions/checkout@v4

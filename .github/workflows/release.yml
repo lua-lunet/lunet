@@ -215,9 +215,9 @@ jobs:
         # DB transaction wrappers: one per driver, deliberately not shared.
         cp ext/postgres/postgres_tx.lua ext/mysql/mysql_tx.lua "$DIST_DIR/lunet/"
         # Documentation: copy every docs/*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only and
-        # maintainer-only docs that are not meant for end users.
-        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md "
+        # into the archive by default, excluding internal-only,
+        # maintainer-only, and website-only docs.
+        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md index.md index-CN.md SUMMARY.md "
         for doc in docs/*.md; do
           base="$(basename "$doc")"
           case "$DOC_EXCLUDES" in
@@ -269,9 +269,9 @@ jobs:
         # DB transaction wrappers: one per driver, deliberately not shared.
         cp ext/postgres/postgres_tx.lua ext/mysql/mysql_tx.lua "$DIST_DIR/lunet/"
         # Documentation: copy every docs/*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only and
-        # maintainer-only docs that are not meant for end users.
-        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md "
+        # into the archive by default, excluding internal-only,
+        # maintainer-only, and website-only docs.
+        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md index.md index-CN.md SUMMARY.md "
         for doc in docs/*.md; do
           base="$(basename "$doc")"
           case "$DOC_EXCLUDES" in
@@ -536,9 +536,9 @@ jobs:
         # DB transaction wrappers: one per driver, deliberately not shared.
         Copy-Item ext\postgres\postgres_tx.lua, ext\mysql\mysql_tx.lua (Join-Path $dist "lunet")
         # Documentation: copy every docs\*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only and
-        # maintainer-only docs that are not meant for end users.
-        $DocExcludes = @("CONTRIBUTING-INTERNALS.md", "CONTRIBUTING-INTERNALS-CN.md", "BADGES.md", "BADGES-CN.md", "EASY_MEMORY_REPORT.md", "EASY_MEMORY_REPORT-CN.md", "WORKFLOW.md", "WORKFLOW-CN.md", "XMAKE_INTEGRATION.md", "XMAKE_INTEGRATION-CN.md")
+        # into the archive by default, excluding internal-only,
+        # maintainer-only, and website-only docs.
+        $DocExcludes = @("CONTRIBUTING-INTERNALS.md", "CONTRIBUTING-INTERNALS-CN.md", "BADGES.md", "BADGES-CN.md", "EASY_MEMORY_REPORT.md", "EASY_MEMORY_REPORT-CN.md", "WORKFLOW.md", "WORKFLOW-CN.md", "XMAKE_INTEGRATION.md", "XMAKE_INTEGRATION-CN.md", "index.md", "index-CN.md", "SUMMARY.md")
         Get-ChildItem -Path docs -Filter *.md | Where-Object { $DocExcludes -notcontains $_.Name } | ForEach-Object {
           Copy-Item $_.FullName $dist
         }

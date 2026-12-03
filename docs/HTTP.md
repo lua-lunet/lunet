@@ -13,7 +13,7 @@ from a source tree, where the runtime's `lunet/?.lua` path entry resolves
 them. The socket I/O (listen, accept, read, write, close) stays with the
 caller; the JSON helpers require `lunet.jsonic` lazily, only when called.
 
-A runnable end-to-end demo lives at [`examples/08_http.lua`](../examples/08_http.lua).
+A runnable end-to-end demo lives at [`examples/08_http.lua`](https://github.com/lua-lunet/lunet/blob/main/examples/08_http.lua).
 
 ## The framing subset
 
@@ -111,6 +111,8 @@ fixtures. Note: the fuzzer counts delivered bytes and invokes the parser
 without a per-case timeout, so memory and time bounds are not part of the
 verified envelope.
 
+<a id="lunethttp--request-framing-and-responses"></a>
+
 ## lunet.http - request framing and responses
 
 ```lua
@@ -190,6 +192,8 @@ local function handle_connection(client)
 end
 ```
 
+<a id="lunethttpcontext--per-request-context"></a>
+
 ## lunet.http_context - per-request context
 
 ```lua
@@ -209,6 +213,8 @@ coroutines never share mutable state.
 | `ctx.log(level, ...)` | logging | Writes to stderr; `level` is one of `"err"`, `"warn"`, `"notice"`, `"info"`, `"debug"` (anything else raises). |
 | `ctx.response_body()` | response | Read back the accumulated `write()` output. |
 | `ctx.env_config` | wiring | App config, set by the caller before routing; the router passes it to handlers as their first argument. |
+
+<a id="lunethttprouter--routes-and-middleware"></a>
 
 ## lunet.http_router - routes and middleware
 
@@ -305,7 +311,7 @@ comes last).
 
 ## Demo
 
-[`examples/08_http.lua`](../examples/08_http.lua) wires the whole trio to
+[`examples/08_http.lua`](https://github.com/lua-lunet/lunet/blob/main/examples/08_http.lua) wires the whole trio to
 `lnt_shared` counters as a contrived kv store - GET reads a counter, POST
 increments it, PATCH adjusts it by a JSON delta - with a logging middleware, a
 403 short-circuit guard, CORS enabled, and one keep-alive exchange (two
@@ -320,6 +326,6 @@ xmake build-lnt-shared       # builds the counters' backing store
 ## Types
 
 LuaCATS annotations live on every public function in the extension files; a
-Teal mirror is provided at [`types/lunet/http.d.tl`](../types/lunet/http.d.tl).
+Teal mirror is provided at [`types/lunet/http.d.tl`](https://github.com/lua-lunet/lunet/blob/main/types/lunet/http.d.tl).
 Place `types/` in your editor's workspace library for completion and signature
 help (see [docs/RELEASE-LAYOUT.md](RELEASE-LAYOUT.md)).

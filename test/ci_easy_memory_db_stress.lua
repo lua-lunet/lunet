@@ -23,9 +23,8 @@ local function sqlite_stress()
         return
     end
 
-    -- open_raw: the cached open() would return the same (now closed)
-    -- handles on a repeat open of the same path.
-    local conn, ro, err = db.open_raw({ path = ":memory:" })
+    -- Each open returns an independent pair; close both handles after use.
+    local conn, ro, err = db.open({ path = ":memory:" })
     if not conn then
         fail("sqlite open failed: " .. tostring(err))
         return
@@ -48,8 +47,7 @@ local function sqlite_stress()
         local _, ins_err = db.exec_params(
             conn,
             "INSERT INTO ci_easy_mem_stress (name, v) VALUES (?, ?)",
-            "row_" .. i,
-            i
+            { "row_" .. i, i }
         )
         if ins_err then
             fail("sqlite insert failed at op " .. i .. ": " .. tostring(ins_err))
@@ -59,7 +57,7 @@ local function sqlite_stress()
         local rows, q_err = db.query_params(
             conn,
             "SELECT COUNT(*) AS c FROM ci_easy_mem_stress WHERE v <= ?",
-            i
+            { i }
         )
         if q_err or not rows or not rows[1] or tonumber(rows[1].c or 0) ~= i then
             fail("sqlite count query failed at op " .. i .. ": " .. tostring(q_err))

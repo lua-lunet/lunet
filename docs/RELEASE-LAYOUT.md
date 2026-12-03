@@ -91,8 +91,8 @@ to the `DOC_EXCLUDES` list in `.github/workflows/build.yml`. The PAXE
 protocol and Lua integration reference (`PAXE.md` / `PAXE-CN.md`) lives
 under `docs/` precisely so it rides this rule.
 
-Currently excluded (internal-only, not useful to end users of the binary
-release):
+Currently excluded from binary archives (internal-only or website-only
+material that does not belong in a binary release):
 
 - `CONTRIBUTING-INTERNALS.md` / `CONTRIBUTING-INTERNALS-CN.md` - C code
   conventions and debugging methodology for contributors working on the
@@ -106,6 +106,8 @@ release):
 - `XMAKE_INTEGRATION.md` / `XMAKE_INTEGRATION-CN.md` - guide to building
   and embedding Lunet from source; the binary archive needs no build
   steps.
+- `index.md` / `index-CN.md` / `SUMMARY.md` - mdBook landing pages and
+  navigation for the hosted documentation site.
 
 This does not apply to the SDK archives (`*-sdk.tar.gz` / `*-sdk.zip`), which
 ship only `docs/EMBEDDING.md` / `docs/EMBEDDING-CN.md`, renamed to

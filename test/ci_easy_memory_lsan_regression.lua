@@ -32,9 +32,8 @@ local function sqlite_probe()
     end
 
     for i = 1, ITERATIONS do
-        -- open_raw: each iteration needs a fresh pair; the cached open()
-        -- would return the same (now closed) handles after the first pass.
-        local conn, ro, err = db.open_raw({ path = ":memory:" })
+        -- Each iteration opens an independent pair and closes both handles.
+        local conn, ro, err = db.open({ path = ":memory:" })
         if not conn then
             fail("sqlite open failed (iter " .. i .. "): " .. tostring(err))
             return

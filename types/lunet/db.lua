@@ -16,9 +16,9 @@ local db = {}
 ---(default 1; postgres_tx/mysql_tx require the default)
 
 ---Connection parameters for the SQLite3 backend.
----The sqlite3 driver's open returns TWO connections and carries no pooling:
----prefer types/lunet/sqlite3.lua, which annotates the (rw, ro, err) shape,
----the open_raw escape, and destroy(path).
+---The sqlite3 driver's open returns TWO independent connections and carries
+---no pooling: prefer types/lunet/sqlite3.lua, which annotates the
+---(rw, ro, err) shape and the per-handle close contract.
 ---@class DbFileParams
 ---@field path string Database file path (default: ":memory:")
 

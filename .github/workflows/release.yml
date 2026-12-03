@@ -2,9 +2,9 @@ name: Release
 #
 # Tag-triggered release build: fuzz, build-unix, and build-windows run in
 # parallel. publish-unix creates the release with the unix/macos assets,
-# notes, and fetch helper (seven assets); publish-windows appends the two Windows
-# zips via `gh release upload --clobber`. The asset filenames are the
-# contract: bin/lunet_fetch_release.lua and bin/generate_release_notes.lua
+# notes, and fetch helper (seven assets); publish-windows appends the two
+# Windows zips without overwriting existing assets. The asset filenames are
+# the contract: bin/lunet_fetch_release.lua and bin/generate_release_notes.lua
 # consume them.
 
 on:
@@ -26,15 +26,82 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare-release:
+    name: Resolve release identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      publishable: ${{ steps.resolve.outputs.publishable }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve and verify release identity
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ github.event.inputs.ref }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_REF" ]]; then
+            REF="$INPUT_REF"
+          else
+            REF="$GITHUB_REF"
+          fi
+
+          PUBLISHABLE=false
+          TAG=""
+          if [[ "$REF" == refs/tags/* ]]; then
+            CANDIDATE="${REF#refs/tags/}"
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            CANDIDATE="$REF"
+          else
+            CANDIDATE=""
+          fi
+          if [[ "$CANDIDATE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+            PUBLISHABLE=true
+            TAG="$CANDIDATE"
+          fi
+
+          if [[ "$PUBLISHABLE" == "true" ]]; then
+            SHA=$(git rev-parse "${TAG}^{commit}")
+            export LUNET_RELEASE_SHA="$SHA"
+            CHECK=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=Build%20gate&filter=latest" \
+              --jq '.check_runs | map(select(.name == "Build gate" and .app.slug == "github-actions" and .head_sha == env.LUNET_RELEASE_SHA)) | sort_by(.started_at) | last | [.status, .conclusion, .head_sha] | @tsv')
+            [[ "$CHECK" == $'completed\tsuccess\t'"$SHA" ]] || {
+              echo "Build gate is not successful for $SHA: $CHECK" >&2
+              exit 1
+            }
+          else
+            SHA=$(git rev-parse HEAD)
+          fi
+
+          {
+            echo "sha=$SHA"
+            echo "tag=$TAG"
+            echo "publishable=$PUBLISHABLE"
+          } >> "$GITHUB_OUTPUT"
+
   fuzz:
     name: Release fuzz (ASan + easy-memory)
+    needs: prepare-release
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+          ref: ${{ needs.prepare-release.outputs.sha }}
+
+      - name: Verify release SHA
+        run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
 
       - name: Install xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -77,6 +144,7 @@ jobs:
 
   build-unix:
     name: ${{ matrix.os }}
+    needs: prepare-release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -97,7 +165,10 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
       with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+        ref: ${{ needs.prepare-release.outputs.sha }}
+
+    - name: Verify release SHA
+      run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
@@ -465,6 +536,7 @@ jobs:
 
   build-windows:
     name: blacksmith-4vcpu-windows-2025
+    needs: prepare-release
     runs-on: blacksmith-4vcpu-windows-2025
     timeout-minutes: 60
 
@@ -472,7 +544,10 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
       with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+        ref: ${{ needs.prepare-release.outputs.sha }}
+
+    - name: Verify release SHA
+      run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
 
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
@@ -823,92 +898,176 @@ jobs:
   # them back.
   publish-unix:
     name: Publish release (unix + macos assets)
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.ref, 'v'))
-    needs: [build-unix, fuzz]
+    if: needs.prepare-release.outputs.publishable == 'true'
+    needs: [prepare-release, build-unix, fuzz]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
     - name: Checkout
       uses: actions/checkout@v4
       with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-        fetch-depth: 0  # full tag history for per-tag release notes
+        ref: ${{ needs.prepare-release.outputs.sha }}
+        fetch-depth: 0
+
+    - name: Verify release SHA
+      run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
 
     - name: Setup xmake
       uses: xmake-io/github-action-setup-xmake@v1
       with:
         xmake-version: "3.1.2"
 
+    - name: Install LuaJIT
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq luajit
+
     - name: Download unix release archives
       uses: actions/download-artifact@v4
       with:
-        pattern: release-*linux*
-        merge-multiple: true
-        path: release-assets
+        pattern: release-linux-*
+        path: release-artifacts
+
+    - name: Download unix SDK archives
+      uses: actions/download-artifact@v4
+      with:
+        pattern: release-sdk-linux-*
+        path: release-artifacts
 
     - name: Download macos release archives
       uses: actions/download-artifact@v4
       with:
-        pattern: release-*macos*
-        merge-multiple: true
-        path: release-assets
+        pattern: release-macos
+        path: release-artifacts
+
+    - name: Download macos SDK archives
+      uses: actions/download-artifact@v4
+      with:
+        pattern: release-sdk-macos
+        path: release-artifacts
 
     - name: Generate release notes
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
       run: |
         xmake lua bin/generate_release_notes.lua
         cat .tmp/release-notes.md
 
-    - name: Render fetch-release helper
+    - name: Stage and verify unix assets
+      id: unix-preflight
       env:
-        LUNET_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.prepare-release.outputs.sha }}
       run: |
-        sed "s/@RELEASE_TAG@/${LUNET_RELEASE_TAG}/g" bin/lunet_fetch_release.lua > "release-assets/lunet_fetch_release_${LUNET_RELEASE_TAG}.lua"
-        ! grep -q '@RELEASE_TAG@' "release-assets/lunet_fetch_release_${LUNET_RELEASE_TAG}.lua"
+        luajit bin/verify_release_assets.lua stage-unix release-artifacts release-staged .tmp/release-checksums/unix "$LUNET_RELEASE_TAG" .
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-unix-pre "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS release-staged
 
     - name: Create release with unix + macos assets
+      if: steps.unix-preflight.outputs.release_present != 'true'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
-        name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
+        tag_name: ${{ needs.prepare-release.outputs.tag }}
+        name: ${{ needs.prepare-release.outputs.tag }}
+        target_commitish: ${{ needs.prepare-release.outputs.sha }}
         body_path: .tmp/release-notes.md
+        fail_on_unmatched_files: true
+        overwrite_files: false
         files: |
-          release-assets/lunet-linux-amd64.tar.gz
-          release-assets/lunet-linux-arm64.tar.gz
-          release-assets/lunet-macos.tar.gz
-          release-assets/lunet-linux-amd64-sdk.tar.gz
-          release-assets/lunet-linux-arm64-sdk.tar.gz
-          release-assets/lunet-macos-sdk.tar.gz
-          release-assets/lunet_fetch_release_${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}.lua
+          release-staged/lunet-linux-amd64.tar.gz
+          release-staged/lunet-linux-arm64.tar.gz
+          release-staged/lunet-macos.tar.gz
+          release-staged/lunet-linux-amd64-sdk.tar.gz
+          release-staged/lunet-linux-arm64-sdk.tar.gz
+          release-staged/lunet-macos-sdk.tar.gz
+          release-staged/lunet_fetch_release_${{ needs.prepare-release.outputs.tag }}.lua
+
+    - name: Verify published unix assets
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.prepare-release.outputs.sha }}
+      run: |
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-unix-post "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS release-staged
+
+    - name: Upload unix checksum sidecars
+      uses: actions/upload-artifact@v4
+      with:
+        name: release-checksums-unix
+        path: |
+          .tmp/release-checksums/unix/SHA256SUMS
+          .tmp/release-checksums/unix/SIZES
 
   # Stage two of the publish: the two Windows zips join the release created
-  # by publish-unix. `gh release upload --clobber` is additive by name — it
-  # uploads/overwrites only the listed assets and cannot disturb the notes
-  # or the earlier assets — and it fails loudly if the release does not
-  # exist yet, so a Windows leg can never publish ahead of the fetcher.
+  # by publish-unix. Existing Windows assets are never overwritten; the
+  # final remote check requires the exact nine-asset set.
   publish-windows:
     name: Publish release (windows assets)
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.ref, 'v'))
-    needs: [build-windows, publish-unix]
+    if: needs.prepare-release.outputs.publishable == 'true'
+    needs: [prepare-release, build-windows, publish-unix]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.prepare-release.outputs.sha }}
+        fetch-depth: 0
+
+    - name: Verify release SHA
+      run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
+
+    - name: Install LuaJIT
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq luajit
+
     - name: Download windows release archives
       uses: actions/download-artifact@v4
       with:
-        pattern: release-*windows*
-        merge-multiple: true
-        path: release-assets
+        pattern: release-windows
+        path: release-artifacts
+
+    - name: Download windows SDK archives
+      uses: actions/download-artifact@v4
+      with:
+        pattern: release-sdk-windows
+        path: release-artifacts
+
+    - name: Download unix checksum sidecars
+      uses: actions/download-artifact@v4
+      with:
+        name: release-checksums-unix
+        path: .tmp/release-checksums/unix
+
+    - name: Stage and verify windows assets
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.prepare-release.outputs.sha }}
+      run: |
+        luajit bin/verify_release_assets.lua stage-windows release-artifacts release-staged-windows .tmp/release-checksums/windows "$LUNET_RELEASE_TAG" .
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-windows-pre "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS
 
     - name: Upload windows archives to the published release
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
       run: |
         gh release upload "$LUNET_RELEASE_TAG" \
           -R "$GITHUB_REPOSITORY" \
-          release-assets/lunet-windows-amd64.zip \
-          release-assets/lunet-windows-amd64-sdk.zip \
-          --clobber
+          release-staged-windows/lunet-windows-amd64.zip \
+          release-staged-windows/lunet-windows-amd64-sdk.zip
+
+    - name: Verify final release assets
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.prepare-release.outputs.sha }}
+      run: |
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-final "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS "" .tmp/release-checksums/windows/SHA256SUMS release-staged-windows

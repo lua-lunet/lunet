@@ -85,8 +85,10 @@ Before creating or announcing a release:
 
    Assets arrive in two stages: `publish-unix` posts the release first with
    the six unix/macOS archives plus the fetcher (seven assets), and the two
-   Windows zips trail behind via `publish-windows` (`gh release upload
-   --clobber` onto the same release) once the Windows leg finishes.
+   Windows zips trail behind via `publish-windows` once the Windows leg
+   finishes. Each stage verifies the exact local asset set, SHA-256
+   checksums, remote digests/sizes, and the tagged commit identity before
+   publication; Windows assets are never overwritten with `--clobber`.
 3. **Review the shipped documentation:** The archives carry `docs/` (included
    by default, excluded by name via the `DOC_EXCLUDES` list in
    `.github/workflows/build.yml`), so documentation is a release asset, not

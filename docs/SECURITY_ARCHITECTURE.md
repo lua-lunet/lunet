@@ -59,7 +59,7 @@ client's pace - while lunet sees only the local socket. The connection
 budget that makes that possible (file-descriptor limits, worker
 connection counts, keep-alive timeouts) is the edge's side of the
 contract; the worked settings live in
-[ext/http/README.md](../ext/http/README.md).
+[ext/http/README.md](https://github.com/lua-lunet/lunet/blob/main/ext/http/README.md).
 
 Products and defaults change. **Always read the latest documentation** of
 whichever edge you deploy to understand what it currently does.
@@ -116,7 +116,7 @@ that lets lunet stay off the network entirely, fronted by software for
 which you can get mainstream software updates and security fixes. The full
 annotated settings block - caps aligned to lunet's, the dribble timeouts,
 request buffering stated on purpose - lives in
-[ext/http/README.md](../ext/http/README.md).
+[ext/http/README.md](https://github.com/lua-lunet/lunet/blob/main/ext/http/README.md).
 
 > In the opinion of the author, running a very common edge software product
 > that ships with major Linux distros and gets many years of security

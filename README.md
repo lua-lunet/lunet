@@ -4,6 +4,8 @@ A high-performance coroutine-based networking library for LuaJIT, built on top o
 
 [中文文档](README-CN.md)
 
+**[Read the hosted documentation](https://lua-lunet.github.io/lunet/)** · [简体中文](https://lua-lunet.github.io/lunet/index-CN.html)
+
 > This project is based on [xialeistudio/lunet](https://github.com/xialeistudio/lunet) by [夏磊 (Xia Lei)](https://github.com/xialeistudio). See also his excellent write-up: [Lunet: Design and Implementation of a High-Performance Coroutine Network Library](https://www.ddhigh.com/en/2025/07/12/lunet-high-performance-coroutine-network-library/).
 
 Lunet's front-page use case is **tiny localhost MCP servers** - Model Context Protocol tools that sit next to an LLM client on loopback, idle in single-digit megabytes of RAM, and start instantly. Long-form motivation: **[The Talos, Ethos and 無為 of Lunet](docs/PHILOSOPHY.md)**.
@@ -201,9 +203,9 @@ xmake build lunet-postgres  # PostgreSQL
 ```lua
 local db = require("lunet.sqlite3")
 
--- Open: returns TWO connections - rw (worker pool) + ro (reads run
--- inline on the loop thread). The pair is cached per path; create="WAL"
--- provisions a new file with the sticky WAL journal mode in one act.
+-- Open: returns TWO independent connections - rw (dedicated worker) + ro
+-- (reads run inline on the loop thread). create="WAL" provisions a new
+-- file with the sticky WAL journal mode in one act.
 -- Full reference: ext/sqlite3/SQLITE.md
 local rw, ro, err = db.open({ path = "myapp.db", create = "WAL" })
 if not rw then error(err) end
@@ -213,18 +215,18 @@ local result = db.exec(rw, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEX
 print(result.affected_rows)
 
 -- Query (SELECT) via the read-only handle - returns array of row tables
-local users = db.query(ro, "SELECT * FROM users WHERE active = 1")
+local users = db.query_ro(ro, "SELECT * FROM users WHERE active = 1")
 for _, user in ipairs(users) do
     print(user.id, user.name)
 end
 
 -- Parameterized queries (safe from SQL injection)
-local results = db.query(ro, "SELECT * FROM users WHERE name = ?", "alice")
+local results = db.query_ro(ro, "SELECT * FROM users WHERE name = ?", "alice")
 db.exec(rw, "INSERT INTO users (name) VALUES (?)", "bob")
 
--- Close the cached pair via destroy(path); open_raw() opens an
--- uncached pair whose handles close individually via db.close()
-db.destroy("myapp.db")
+-- Close each handle when finished
+db.close(rw)
+db.close(ro)
 ```
 
 ### MySQL/MariaDB (`lunet.mysql`)
@@ -273,7 +275,7 @@ db.close(conn)
 
 | Function | Description | Returns |
 |----------|-------------|---------|
-| `db.open(config)` | Open connection(s): sqlite3 returns the cached `(rw, ro)` pair per path - `create = "WAL"\|"NORMAL"` lets the driver provision a new file (without it the file must exist); postgres/mysql return one connection (optionally pooled via `pool_size`, default 1) | connection handle(s) |
+| `db.open(config)` | Open connection(s): sqlite3 returns an independent `(rw, ro)` pair - `create = "WAL"\|"NORMAL"` lets the driver provision a new file (without it the file must exist); postgres/mysql return one connection (optionally pooled via `pool_size`, default 1) | connection handle(s) |
 | `db.close(conn)` | Close connection | - |
 | `db.query(conn, sql, ...)` | Execute SELECT (with optional parameters) | array of row tables |
 | `db.exec(conn, sql, ...)` | Execute INSERT/UPDATE/DELETE (with optional parameters) | result table (`affected_rows`, `last_insert_id`) |

@@ -4,6 +4,8 @@
 
 [English Documentation](README.md)
 
+**[阅读在线文档](https://lua-lunet.github.io/lunet/)** · [English](https://lua-lunet.github.io/lunet/)
+
 > 本项目基于 [夏磊 (Xia Lei)](https://github.com/xialeistudio) 的 [xialeistudio/lunet](https://github.com/xialeistudio/lunet)。详见他的精彩文章：[Lunet：高性能协程网络库的设计与实现](https://www.ddhigh.com/2025/07/12/lunet-high-performance-coroutine-network-library/)。
 
 Lunet 的首页用例是**微型 localhost MCP 服务器** - 运行在 LLM 客户端旁、回环地址上的 Model Context Protocol 工具：空闲时只占个位数 MB 内存，瞬间启动。长篇理念阐述请阅读：**[Lunet 的 Talos、Ethos 与無為](docs/PHILOSOPHY-CN.md)**。
@@ -195,9 +197,9 @@ xmake build lunet-postgres  # PostgreSQL
 ```lua
 local db = require("lunet.sqlite3")
 
--- 打开：返回两个连接 - rw（worker 池）+ ro（读在循环线程内联执行）。
--- 调用对按路径缓存；create="WAL" 一步完成建文件并设上持久的 WAL 日志
--- 模式。完整参考见 ext/sqlite3/SQLITE-CN.md
+-- 打开：每次返回两个独立连接 - rw（专用 worker）+ ro（读在循环线程内联执行）。
+-- create="WAL" 一步完成建文件并设上持久的 WAL 日志模式。完整参考见
+-- ext/sqlite3/SQLITE-CN.md
 local rw, ro, err = db.open({ path = "myapp.db", create = "WAL" })
 if not rw then error(err) end
 
@@ -206,18 +208,18 @@ local result = db.exec(rw, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEX
 print(result.affected_rows)
 
 -- 通过只读句柄查询（SELECT）- 返回行表数组
-local users = db.query(ro, "SELECT * FROM users WHERE active = 1")
+local users = db.query_ro(ro, "SELECT * FROM users WHERE active = 1")
 for _, user in ipairs(users) do
     print(user.id, user.name)
 end
 
 -- 参数化查询（防止 SQL 注入）
-local results = db.query(ro, "SELECT * FROM users WHERE name = ?", "alice")
+local results = db.query_ro(ro, "SELECT * FROM users WHERE name = ?", "alice")
 db.exec(rw, "INSERT INTO users (name) VALUES (?)", "bob")
 
--- 缓存对经 destroy(path) 关闭；open_raw() 打开未缓存的一对，
--- 其句柄经 db.close() 逐个关闭
-db.destroy("myapp.db")
+-- 用完逐个关闭句柄
+db.close(rw)
+db.close(ro)
 ```
 
 ### MySQL/MariaDB (`lunet.mysql`)
@@ -266,7 +268,7 @@ db.close(conn)
 
 | 函数 | 描述 | 返回值 |
 |------|------|--------|
-| `db.open(config)` | 打开连接：sqlite3 返回按路径缓存的 `(rw, ro)` 对 - `create = "WAL"\|"NORMAL"` 允许驱动创建新文件（不传则文件必须已存在）；postgres/mysql 返回单个连接（可用 `pool_size` 池化，默认 1） | 连接句柄 |
+| `db.open(config)` | 打开连接：sqlite3 返回独立的 `(rw, ro)` 对 - `create = "WAL"\|"NORMAL"` 允许驱动创建新文件（不传则文件必须已存在）；postgres/mysql 返回单个连接（可用 `pool_size` 池化，默认 1） | 连接句柄 |
 | `db.close(conn)` | 关闭连接 | - |
 | `db.query(conn, sql, ...)` | 执行 SELECT（可带参数） | 行表数组 |
 | `db.exec(conn, sql, ...)` | 执行 INSERT/UPDATE/DELETE（可带参数） | 结果表（`affected_rows`、`last_insert_id`） |

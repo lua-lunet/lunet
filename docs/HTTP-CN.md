@@ -12,7 +12,7 @@
 `lunet/?.lua` 路径条目即可解析到。套接字 I/O（listen、accept、read、write、
 close）由调用方负责；JSON 辅助函数仅在被调用时才惰性地依赖 `lunet.jsonic`。
 
-可运行的端到端示例见 [`examples/08_http.lua`](../examples/08_http.lua)。
+可运行的端到端示例见 [`examples/08_http.lua`](https://github.com/lua-lunet/lunet/blob/main/examples/08_http.lua)。
 
 ## 帧格式子集
 
@@ -88,6 +88,8 @@ verdict/status 记录），仅此而已。`probe_allowlist.lua` 与它们并列�
 duplicate_line 与 splice；有趣的发现会沉淀为提交的规格测试语料夹具。
 注意：fuzzer 统计的是已送达的字节数，并且调用解析器时没有单用例超时，
 因此内存与时间边界不属于已验证的封装契约。
+
+<a id="lunethttp--请求解析与响应构建"></a>
 
 ## lunet.http - 请求解析与响应构建
 
@@ -166,6 +168,8 @@ local function handle_connection(client)
 end
 ```
 
+<a id="lunethttpcontext--每请求上下文"></a>
+
 ## lunet.http_context - 每请求上下文
 
 ```lua
@@ -185,6 +189,8 @@ local ctx = http_context.new(request)
 | `ctx.log(level, ...)` | 日志 | 写到 stderr；`level` 必须是 `"err"`、`"warn"`、`"notice"`、`"info"`、`"debug"` 之一（其他值会抛错）。 |
 | `ctx.response_body()` | 响应 | 读回累计的 `write()` 输出。 |
 | `ctx.env_config` | 接线 | 应用配置，由调用方在路由前设置；路由器将其作为第一个实参传给处理器。 |
+
+<a id="lunethttprouter--路由与中间件"></a>
 
 ## lunet.http_router - 路由与中间件
 
@@ -271,7 +277,7 @@ local cors = {
 
 ## 示例
 
-[`examples/08_http.lua`](../examples/08_http.lua) 将三件套接到作为刻意简化的
+[`examples/08_http.lua`](https://github.com/lua-lunet/lunet/blob/main/examples/08_http.lua) 将三件套接到作为刻意简化的
 kv 存储的 `lnt_shared` 计数器上 - GET 读取计数器、POST 递增、PATCH 按 JSON
 增量调整 - 并带有日志中间件、403 短路守卫、已启用的 CORS，以及一段 keep-alive
 演示（两个请求在一个连接上按顺序服务）：
@@ -285,5 +291,5 @@ xmake build-lnt-shared       # 构建计数器的底层存储
 ## 类型
 
 LuaCATS 注解位于扩展文件中的每个公开函数上；Teal 镜像见
-[`types/lunet/http.d.tl`](../types/lunet/http.d.tl)。把 `types/` 放入编辑器的
+[`types/lunet/http.d.tl`](https://github.com/lua-lunet/lunet/blob/main/types/lunet/http.d.tl)。把 `types/` 放入编辑器的
 工作区库即可获得补全与签名帮助（见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)）。

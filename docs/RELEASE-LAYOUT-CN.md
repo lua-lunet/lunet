@@ -86,7 +86,7 @@ workspace library 即可获得代码补全和签名提示：
 `.github/workflows/build.yml` 中的 `DOC_EXCLUDES` 列表。PAXE 协议与 Lua 集成
 参考（`PAXE.md` / `PAXE-CN.md`）正是为此放在 `docs/` 下，随该规则一并打包。
 
-当前已排除的文档（仅供内部贡献者使用，对二进制发布包的最终用户没有价值）：
+当前从二进制压缩包中排除的文档（仅供内部使用或仅用于网站，不适合随二进制发布）：
 
 - `CONTRIBUTING-INTERNALS.md` / `CONTRIBUTING-INTERNALS-CN.md` - 面向在
   运行时本身工作的贡献者的 C 代码约定与调试方法论。
@@ -97,6 +97,8 @@ workspace library 即可获得代码补全和签名提示：
   与 xmake 任务参考。
 - `XMAKE_INTEGRATION.md` / `XMAKE_INTEGRATION-CN.md` - 从源码构建并嵌入
   Lunet 的指南；二进制压缩包无需任何构建步骤。
+- `index.md` / `index-CN.md` / `SUMMARY.md` - 在线文档站点的 mdBook
+  入口页与导航。
 
 此规则不适用于 SDK 压缩包（`*-sdk.tar.gz` / `*-sdk.zip`），后者只随包携带
 `docs/EMBEDDING.md` / `docs/EMBEDDING-CN.md`，并重命名为

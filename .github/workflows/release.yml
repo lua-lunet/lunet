@@ -389,15 +389,14 @@ jobs:
       with:
         ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
-    - name: Cache vcpkg
-      uses: actions/cache@v4
+    - name: Restore vcpkg binary cache
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
       with:
-        path: |
-          vcpkg/installed
-          vcpkg/packages
-        key: ${{ runner.os }}-vcpkg-${{ hashFiles('xmake.lua') }}-${{ hashFiles('vcpkg.json', 'ports/*/vcpkg.json') }}
+        path: .tmp/vcpkg-binary-cache
+        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-
+          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
@@ -409,11 +408,20 @@ jobs:
       with:
         vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
       env:
-        VCPKG_BINARY_SOURCES: 'clear;nuget,readwrite'
+        VCPKG_DEFAULT_TRIPLET: x64-windows
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
 
     - name: Install Dependencies (Windows)
+      id: vcpkg-deps
       shell: pwsh
       run: pwsh contributing/deps/windows.ps1
+
+    - name: Save vcpkg binary cache
+      if: always() && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .tmp/vcpkg-binary-cache
+        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure (Windows)
       shell: pwsh

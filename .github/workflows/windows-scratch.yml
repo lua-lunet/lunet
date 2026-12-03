@@ -23,6 +23,7 @@ jobs:
   windows:
     name: windows-only scratch leg
     runs-on: blacksmith-4vcpu-windows-2025
+    timeout-minutes: 60
     steps:
     - name: Checkout
       uses: actions/checkout@v4

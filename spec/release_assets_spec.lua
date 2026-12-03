@@ -17,6 +17,10 @@ if package.config:sub(1, 1) ~= "\\" then
         return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
       end
 
+      local function command_ok(status)
+        return status == 0 or status == true
+      end
+
       local function write_file(path, data)
         local file = assert(io.open(path, "wb"))
         file:write(data)
@@ -42,16 +46,17 @@ if package.config:sub(1, 1) ~= "\\" then
           "luajit bin/verify_release_assets.lua " .. table.concat(quoted, " ") ..
           " > " .. quote(log) .. " 2>&1"
         local status = os.execute(command)
+        if status == true then status = 0 end
         return status, read_file(log)
       end
 
       local function fixture()
         root = repo_root .. "/.tmp/release-assets-spec." .. tostring(os.time()) ..
           "." .. tostring(math.random(100000, 999999))
-        assert(os.execute("mkdir -p " .. quote(root .. "/bin") .. " " .. quote(root .. "/.tmp")) == 0)
+        assert(command_ok(os.execute("mkdir -p " .. quote(root .. "/bin") .. " " .. quote(root .. "/.tmp"))))
         local copy = "cp bin/verify_release_assets.lua bin/release_assets.lua " ..
           "bin/lunet_fetch_release.lua " .. quote(root .. "/bin")
-        assert(os.execute(copy) == 0)
+        assert(command_ok(os.execute(copy)))
         local artifacts = {
           { "release-linux-amd64", "lunet-linux-amd64.tar.gz" },
           { "release-linux-arm64", "lunet-linux-arm64.tar.gz" },
@@ -64,7 +69,7 @@ if package.config:sub(1, 1) ~= "\\" then
         }
         for _, artifact in ipairs(artifacts) do
           local dir = root .. "/artifacts/" .. artifact[1]
-          assert(os.execute("mkdir -p " .. quote(dir)) == 0)
+          assert(command_ok(os.execute("mkdir -p " .. quote(dir))))
           write_file(dir .. "/" .. artifact[2], artifact[2] .. "\n")
         end
         return root .. "/artifacts"
@@ -93,7 +98,7 @@ if package.config:sub(1, 1) ~= "\\" then
 
       local function fake_gh(unix_manifest, windows_manifest)
         local fakebin = root .. "/fakebin"
-        assert(os.execute("mkdir -p " .. quote(fakebin)) == 0)
+        assert(command_ok(os.execute("mkdir -p " .. quote(fakebin))))
         write_file(root .. "/release.tsv", "false\tv0.20.0\t2026-12-03T00:00:00Z\n")
 
         local function asset_rows(manifest_path, stage_dir)
@@ -126,7 +131,7 @@ if package.config:sub(1, 1) ~= "\\" then
           "esac",
           "",
         }, "\n"))
-        assert(os.execute("chmod +x " .. quote(fakebin .. "/gh")) == 0)
+        assert(command_ok(os.execute("chmod +x " .. quote(fakebin .. "/gh"))))
         return { PATH = fakebin .. ":" .. (os.getenv("PATH") or "") }
       end
 

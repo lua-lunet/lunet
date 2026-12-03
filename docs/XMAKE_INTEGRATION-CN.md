@@ -151,7 +151,7 @@ xmake test
 
 该命令按顺序执行三个步骤：
 
-1. **`xmake check-types`** - 使用 lua-language-server 校验 `types/` 中的 LuaCATS 注解。类型错误会在任何测试执行前中止运行。
+1. **`xmake check-types`** - 先运行 `tl check tooling/lib/*.tl` 校验类型化的构建/发布工具，再使用 lua-language-server 校验 `types/` 中的 LuaCATS 注解。类型错误会在任何测试执行前中止运行。
 2. **`xmake build lunet-httpc`** - 构建出站 HTTP 客户端 C 模块，确保 `spec/httpc_spec.lua` 始终运行；无法构建该模块的平台会在此失败，而不是跳过。
 3. **`busted spec/`** - Lua 测试套件：`spec/httpc_spec.lua`（针对 `lunet.httpc` C 模块的测试）和 `spec/lint_spec.lua`（运行 `luajit bin/lint_c_safety.lua`）。
 
@@ -185,7 +185,7 @@ error: busted reported N pending test(s) -- pending tests are forbidden ...
 xmake check-types
 ```
 
-使用项目 `.luarc.json` 对 `types/` 运行 `lua-language-server --check`，并解析 JSON 报告作为门禁（LuaLS 3.15+ 即使报告诊断信息也会以 0 退出）。其元数据缓存（`--metapath`）指向 `.tmp/logs/` 下每次运行独立可写的目录；否则 LuaLS 会写入自身的安装目录，而该目录在 CI 中归 root 所有，会静默丢失所有内置类型（产生数百个虚假的 `undefined-doc-name` 错误）。
+先运行 `tl check tooling/lib/*.tl`，再使用项目 `.luarc.json` 对 `types/` 运行 `lua-language-server --check`，并解析 JSON 报告作为门禁（LuaLS 3.15+ 即使报告诊断信息也会以 0 退出）。其元数据缓存（`--metapath`）指向 `.tmp/logs/` 下每次运行独立可写的目录；否则 LuaLS 会写入自身的安装目录，而该目录在 CI 中归 root 所有，会静默丢失所有内置类型（产生数百个虚假的 `undefined-doc-name` 错误）。
 
 ### CI
 

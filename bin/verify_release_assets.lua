@@ -1,3 +1,9 @@
-#!/usr/bin/env luajit
--- Thin CLI entry point; argument handling lives in release_assets.lua.
-dofile("bin/release_assets.lua")
+#!/usr/bin/env -S luajit
+-- Thin CLI entry point; typed logic lives in tooling/lib/release_assets.tl.
+
+local source = debug.getinfo(1, "S").source:sub(2)
+local here = source:match("^(.*)/[^/]*$") or "."
+dofile(here .. "/../tooling/bootstrap.lua")
+
+local release_assets = require("lib.release_assets")
+release_assets.run(arg)

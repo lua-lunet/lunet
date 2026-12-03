@@ -47,6 +47,7 @@ validate() {
     luajit -e 'require("busted.runner"); require("lfs")' || return 1
     "$HOME/.luarocks/bin/luacheck" --version || return 1
     "$HOME/.luarocks/bin/busted" --version || return 1
+    "$HOME/.luarocks/bin/tl" --version || return 1
 }
 
 export_paths() {

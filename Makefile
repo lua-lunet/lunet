@@ -2,7 +2,7 @@
 # after `make init`, use `xmake build-release`, `xmake test`, `xmake stress`
 # (see docs/XMAKE_INTEGRATION.md).
 
-.PHONY: init help
+.PHONY: init help check-tooling
 
 init:
 	@OS=$$(uname -s); \
@@ -17,9 +17,13 @@ init:
 		*) echo "Windows? run: pwsh contributing\\windows\\setup.ps1" ;; \
 	esac
 
+check-tooling:
+	@eval "$$(luarocks --lua-version=5.1 path)" && tl check tooling/lib/*.tl
+
 help:
 	@echo "Available targets:"
-	@echo "  init  - Install system deps + luarocks QA tools + verify the build"
-	@echo "  help  - Show this message"
+	@echo "  init          - Install system deps + luarocks QA tools + verify the build"
+	@echo "  check-tooling - Type-check Teal build/release tooling"
+	@echo "  help          - Show this message"
 	@echo ""
 	@echo "Build/test/lint: use xmake directly — xmake lint, xmake check, xmake test, etc."

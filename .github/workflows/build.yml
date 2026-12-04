@@ -384,7 +384,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ext/paxe/target
-        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.95.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
 
     # PAXE (ext/paxe): the C ABI cdylib. The protocol core is vendored
     # byte-exact from the upstream release tag at ext/paxe/paxe-core
@@ -440,7 +440,7 @@ jobs:
       env:
         CARGO_NET_OFFLINE: "true"
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -450,8 +450,9 @@ jobs:
 
     # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
     # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Same fully-offline story as paxe; zero crate dependencies. It uses the
-    # job's active Rust toolchain, with the crate directory as cwd.
+    # Same fully-offline story as paxe; zero crate dependencies. The
+    # crate-local rust-toolchain.toml pins the toolchain, with ext/crypto
+    # as the working directory so rustup resolves it.
     - name: Build crypto Rust crate
       working-directory: ext/crypto
       env:

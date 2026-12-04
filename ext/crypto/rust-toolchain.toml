@@ -1,0 +1,7 @@
+# Pinned Rust toolchain for lunet-crypto.
+#
+# Keep this crate on an explicit toolchain so local and CI builds are
+# reproducible. The channel matches the PAXE wrapper and vendored core;
+# changing it is a deliberate compatibility decision.
+[toolchain]
+channel = "1.96.0"

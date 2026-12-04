@@ -114,6 +114,14 @@ ship only `docs/EMBEDDING.md` / `docs/EMBEDDING-CN.md`, renamed to
 `README.md` / `README-CN.md` - see [`docs/EMBEDDING.md`](EMBEDDING.md) for
 the SDK layout.
 
+## Release verification
+
+Tagged releases publish in two stages: seven Unix/macOS assets first, then two
+Windows assets. Before each stage, the release verifier checks the exact
+filename set, SHA-256 checksums, sizes, GitHub digests, and the tagged commit
+identity. The final gate requires all nine assets; a missing, duplicate, stale,
+or mismatched asset fails the release closed.
+
 ## How extensions are loaded
 
 `lunet-run` automatically adds `<executable_dir>/lunet/?.lua` to `package.path`

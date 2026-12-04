@@ -173,9 +173,9 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
+        key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
+          windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
@@ -224,7 +224,7 @@ jobs:
       if: runner.os == 'Windows'
       uses: lukka/run-vcpkg@v11
       with:
-        vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
+        vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
       env:
         VCPKG_DEFAULT_TRIPLET: x64-windows
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
@@ -991,12 +991,12 @@ jobs:
           # The vcvarsall.bat x64 call sets up INCLUDE/LIB for Windows SDK + CRT.
           # Build the cl command line for cmd /c: call vcvarsall then cl.
           # No leading '&' — that is PowerShell's call operator, not for cmd.
-          $clCmd = '"' + $vcvars + '" x64 && cl /nologo /std:c11 /MD /I include /I generated /I "' + $env:VCPKG_ROOT + '\installed\x64-windows\include" examples\sdk_embed\main.c lib\lunet-static.lib /link /LIBPATH:"' + $env:VCPKG_ROOT + '\installed\x64-windows\lib" lua51.lib uv.lib zlib.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib advapi32.lib user32.lib shell32.lib ole32.lib dbghelp.lib /OUT:sdk-embedded-app.exe'
+          $clCmd = '"' + $vcvars + '" x64 && cl /nologo /std:c11 /MD /I include /I generated /I "' + $env:VCPKG_ROOT + '\installed\x64-windows\include" examples\sdk_embed\main.c lib\lunet-static.lib /link /LIBPATH:"' + $env:VCPKG_ROOT + '\installed\x64-windows\lib" lua51.lib uv.lib libz.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib advapi32.lib user32.lib shell32.lib ole32.lib dbghelp.lib /OUT:sdk-embedded-app.exe'
           Write-Host "Invoking cl via vcvarsall..."
           $result = cmd /c $clCmd
           if ($LASTEXITCODE -ne 0) { throw "SDK example compile failed (exit $LASTEXITCODE)" }
           # /MD plus the dynamic vcpkg triplet means the exe loads lua51.dll,
-          # uv.dll and zlib1.dll at runtime. They live in vcpkg's bin, not in
+          # uv.dll and libz.dll at runtime. They live in vcpkg's bin, not in
           # the SDK archive, so without this the process dies before main()
           # with STATUS_DLL_NOT_FOUND (0xC0000135) and prints nothing at all.
           $env:PATH = "$env:VCPKG_ROOT\installed\x64-windows\bin;$env:PATH"
@@ -1236,9 +1236,9 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
+        key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
+          windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
@@ -1287,7 +1287,7 @@ jobs:
       if: runner.os == 'Windows'
       uses: lukka/run-vcpkg@v11
       with:
-        vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
+        vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
       env:
         VCPKG_DEFAULT_TRIPLET: x64-windows
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'

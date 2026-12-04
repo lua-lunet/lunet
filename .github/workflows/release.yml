@@ -558,9 +558,9 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
+        key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
+          windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
@@ -570,7 +570,7 @@ jobs:
     - name: Setup vcpkg (Windows)
       uses: lukka/run-vcpkg@v11
       with:
-        vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
+        vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
       env:
         VCPKG_DEFAULT_TRIPLET: x64-windows
         VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'

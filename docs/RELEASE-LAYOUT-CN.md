@@ -48,8 +48,8 @@ lunet/                              # 扩展模块
   liblunet_crypto.so                # libsodium 原语 cdylib（Linux）：
   liblunet_crypto.dylib             #   SHA-256 / HMAC / randombytes /
   lunet_crypto.dll                  #   base64 / Argon2id（macOS .dylib、
-  sodium.lua                        #   Windows .dll）及其 lunet.sodium
-                                    #   加载器
+                                    #   Windows .dll）；由下方的
+                                    #   security.lua 加载器加载
 types/                              # LuaCATS 类型注解（---@meta，纯文档，无运行时代码）
   lunet.lua                         #   每个注解都有 Teal 对应文件（*.d.tl）
   lunet/
@@ -61,10 +61,9 @@ types/                              # LuaCATS 类型注解（---@meta，纯文�
     mysql.lua                       # MySQL 驱动
     postgres.lua                    # PostgreSQL 驱动
     paxe.lua                        # AES-256-GCM 加密
-    security.lua                    # 加密 + JWT HS256 辅助模块
+    security.lua                    # 加密原语 + 加密 + JWT HS256 辅助模块
     signal.lua                      # 操作系统信号处理
     socket.lua                      # TCP 套接字操作
-    sodium.lua                      # SHA-256 / HMAC / random / base64 / pwhash
     sqlite3.lua                     # sqlite3 加载器（二进制：lunet.sqlite3core）
     udp.lua                         # UDP 套接字操作
 *.md                                # 随包文档（见下文"随包文档"一节）
@@ -132,7 +131,7 @@ local json  = require("lunet.jsonic")
 |------------|------------------------------|
 | lnt_shared | `LUNET_LNT_SHARED_LIB`       |
 | jsonic     | `LUNET_JSONIC_LIB`           |
-| sodium     | `LUNET_CRYPTO_LIB`                            |
+| security     | `LUNET_CRYPTO_LIB`                            |
 | paxe       | `LUNET_PAXE_LIB`             |
 
 ## 独立使用扩展（不依赖 lunet-run）
@@ -302,9 +301,9 @@ Lua 封装层，而不是直接调用 FFI - 二进制格式属于编解码器内
 
 ---
 
-## lunet.sodium - 加密原语（SHA-256 / HMAC / random / base64 / pwhash）
+## lunet.security - 加密原语（SHA-256 / HMAC / random / base64 / pwhash）
 
-跨平台（Linux / macOS / Windows）。从独立的 crypto cdylib `liblunet_crypto` 导出的极简 libsodium 原语接口，该库像其他操作系统库一样链接系统 libsodium。导出面为七个 `lunet_sodium_*` 原语，外加用于错误消息的 `lunet_crypto_last_error` 与 `lunet_crypto_version`。完整的 ABI 承诺、Lua API 与安全说明见 [`docs/SODIUM-CN.md`](SODIUM-CN.md)。
+跨平台（Linux / macOS / Windows）。`lunet.security` 的极简 libsodium 原语接口，从独立的 crypto cdylib `liblunet_crypto` 导出，该库像其他操作系统库一样链接系统 libsodium。cdylib 导出七个 `lunet_sodium_*` 原语，外加用于错误消息的 `lunet_crypto_last_error` 与 `lunet_crypto_version`。完整的 ABI 承诺、Lua API 与安全说明见 [`docs/CRYPTO_SECURITY-CN.md`](CRYPTO_SECURITY-CN.md)。
 
 ### FFI 声明
 
@@ -382,7 +381,7 @@ apt-get install -y libcurl4          # lunet.httpc
 apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 apt-get install -y libmariadb3       # lunet.mysql（在 Debian trixie 上提供 libmysqlclient.so）
 apt-get install -y libsqlite3-0      # lunet.sqlite3
-apt-get install -y libsodium23       # lunet.sodium
+apt-get install -y libsodium23       # lunet.security
 ```
 
 **macOS**：
@@ -395,7 +394,7 @@ brew install luajit libuv
 brew install libpq          # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 brew install mysql-client   # lunet.mysql
 # sqlite3 使用系统库 - 无需额外安装
-brew install libsodium      # lunet.sodium
+brew install libsodium      # lunet.security
 ```
 
 macOS 上不存在非版本化符号链接问题；Homebrew 已提供正确的 `*.dylib` 名称。
@@ -403,5 +402,5 @@ macOS 上不存在非版本化符号链接问题；Homebrew 已提供正确的 `
 **Windows**：核心运行时无需额外的系统软件包。
 数据库驱动（`postgres.dll`、`mysql.dll`、`sqlite3core.dll`）
 链接各自的客户端库，如果你 `require()` 它们，则需要单独安装
-并确保在 `PATH` 中可用。`lunet.sodium` 同样需要 `sodium.dll`
+并确保在 `PATH` 中可用。`lunet.security` 同样需要 `sodium.dll`
 （libsodium）位于 `PATH`。

@@ -49,8 +49,8 @@ lunet/                              # extension modules
   liblunet_crypto.so                # libsodium-primitives cdylib (Linux):
   liblunet_crypto.dylib             #   SHA-256 / HMAC / randombytes /
   lunet_crypto.dll                  #   base64 / Argon2id (macOS .dylib,
-  sodium.lua                        #   Windows .dll) + the lunet.sodium
-                                    #   loader
+                                    #   Windows .dll); loaded by the
+                                    #   security.lua loader below
 types/                              # LuaCATS type annotations (---@meta, documentation only)
   lunet.lua                         #   each has a Teal counterpart (*.d.tl)
   lunet/
@@ -62,10 +62,9 @@ types/                              # LuaCATS type annotations (---@meta, docume
     mysql.lua                       # MySQL driver
     postgres.lua                    # PostgreSQL driver
     paxe.lua                        # AES-256-GCM encryption
-    security.lua                    # crypto + JWT HS256 helpers
+    security.lua                    # crypto primitives + crypto + JWT HS256 helpers
     signal.lua                      # OS signal handling
     socket.lua                      # TCP socket operations
-    sodium.lua                      # SHA-256 / HMAC / random / base64 / pwhash
     sqlite3.lua                     # sqlite3 loader (binary: lunet.sqlite3core)
     udp.lua                         # UDP socket operations
 *.md                                # bundled docs (see "Bundled documentation" below)
@@ -144,7 +143,7 @@ that the corresponding loader checks:
 |------------|------------------------------|
 | lnt_shared | `LUNET_LNT_SHARED_LIB`       |
 | jsonic     | `LUNET_JSONIC_LIB`           |
-| sodium     | `LUNET_CRYPTO_LIB`                                 |
+| security     | `LUNET_CRYPTO_LIB`                                 |
 | paxe       | `LUNET_PAXE_LIB`             |
 
 ## Using extensions standalone (without lunet-run)
@@ -320,14 +319,15 @@ the caller must free it with `lunet_jsonic_free_bytes`.
 
 ---
 
-## lunet.sodium - crypto primitives (SHA-256 / HMAC / random / base64 / pwhash)
+## lunet.security - crypto primitives (SHA-256 / HMAC / random / base64 / pwhash)
 
-Cross-platform (Linux / macOS / Windows). A minimal libsodium primitive
-surface exposed from the standalone crypto cdylib `liblunet_crypto`, which
-links the system libsodium like any other OS library. Exported: the seven
-`lunet_sodium_*` primitives plus `lunet_crypto_last_error` (error messages)
-and `lunet_crypto_version`. The full ABI promise, Lua API and security notes
-are in [`docs/SODIUM.md`](SODIUM.md).
+Cross-platform (Linux / macOS / Windows). The minimal libsodium primitive
+surface of `lunet.security`, exposed from the standalone crypto cdylib
+`liblunet_crypto`, which links the system libsodium like any other OS library.
+The cdylib exports the seven `lunet_sodium_*` primitives plus
+`lunet_crypto_last_error` (error messages) and `lunet_crypto_version`. The
+full ABI promise, the Lua API and security notes are in
+[`docs/CRYPTO_SECURITY.md`](CRYPTO_SECURITY.md).
 
 ### FFI declarations
 
@@ -410,7 +410,7 @@ apt-get install -y libcurl4          # lunet.httpc
 apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 apt-get install -y libmariadb3       # lunet.mysql (provides libmysqlclient.so on Debian trixie)
 apt-get install -y libsqlite3-0      # lunet.sqlite3
-apt-get install -y libsodium23       # lunet.sodium
+apt-get install -y libsodium23       # lunet.security
 ```
 
 **macOS**:
@@ -423,7 +423,7 @@ brew install luajit libuv
 brew install libpq          # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 brew install mysql-client   # lunet.mysql
 # sqlite3 uses the system lib - no extra package needed
-brew install libsodium      # lunet.sodium
+brew install libsodium      # lunet.security
 ```
 
 No unversioned-symlink gotcha on macOS; Homebrew already provides the
@@ -432,5 +432,5 @@ correct `*.dylib` names.
 **Windows**: No additional system packages are needed for the core
 runtime. Database drivers (`postgres.dll`, `mysql.dll`, `sqlite3core.dll`)
 link against their respective client libraries, which must be installed
-separately and present on `PATH` if you `require()` them. `lunet.sodium`
+separately and present on `PATH` if you `require()` them. `lunet.security`
 likewise needs `sodium.dll` (libsodium) on `PATH`.

@@ -47,7 +47,7 @@ What is inside the archive:
 |------|-----------|
 | `lunet-run` | standalone executable - run Lua apps directly |
 | `lunet.so` | core shared library for `require("lunet")` |
-| `lunet/` | prebuilt extension modules: the `sqlite3` driver as `sqlite3core.so` + its `sqlite3.lua` loader (full reference: `ext/sqlite3/SQLITE.md`), `mysql` / `postgres` drivers + transaction wrappers, `httpc`, the Rust extensions (`lnt_shared`, `jsonic`, `paxe`, `sodium`) as `.so` / `.dylib` / `.dll` - canonical list: [docs/RELEASE-LAYOUT.md](docs/RELEASE-LAYOUT.md) |
+| `lunet/` | prebuilt extension modules: the `sqlite3` driver as `sqlite3core.so` + its `sqlite3.lua` loader (full reference: `ext/sqlite3/SQLITE.md`), `mysql` / `postgres` drivers + transaction wrappers, `httpc`, the Rust extensions (`lnt_shared`, `jsonic`, `paxe`) as `.so` / `.dylib` / `.dll` - canonical list: [docs/RELEASE-LAYOUT.md](docs/RELEASE-LAYOUT.md) |
 | `types/` | LuaCATS annotations for editor completion |
 | `*.md` | bundled docs |
 
@@ -76,8 +76,8 @@ Lunet is **modular by design**. You build only what you need:
  - `lunet.jsonic` - dkjson-style encode/decode; decode via Rust FFI wrapping [jsonic](https://github.com/g1mv/jsonic) (`xmake build-jsonic`)
 - **Datagram encryption** (optional Rust extension, all platforms):
  - `lunet.paxe` - AES-256-GCM datagram encryption via Rust FFI, with the self-contained Rust crypto core compiled in (`xmake build-paxe`; reference: [docs/PAXE.md](docs/PAXE.md))
-- **Crypto / JWT** (Lua module, no binary of its own - its crypto is libsodium reached through the FFI via `lunet.sodium` on the standalone `liblunet_crypto` cdylib):
- - `lunet.security` - HMAC-SHA-256 sign/verify, base64url, and JWT HS256 over `lunet.sodium` + `lunet.jsonic` (reference: [docs/CRYPTO_SECURITY.md](docs/CRYPTO_SECURITY.md))
+- **Crypto / JWT** (Lua module, no binary of its own - its crypto is libsodium reached through the FFI on the standalone `liblunet_crypto` cdylib):
+ - `lunet.security` - SHA-256 / HMAC / random / base64 / pwhash primitives, HMAC-SHA-256 sign/verify, base64url, and JWT HS256 (reference: [docs/CRYPTO_SECURITY.md](docs/CRYPTO_SECURITY.md))
 
 Build one database driver, not all three. No unused dependencies. No security patches for libraries you never use.
 

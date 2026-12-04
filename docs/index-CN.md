@@ -28,7 +28,7 @@ Windows 用户请改为下载并解压 [`lunet-windows-amd64.zip`](https://githu
 | 发起出站 HTTPS 请求 | [HTTP 客户端](HTTPC-CN.md) |
 | 部署到边缘代理之后 | [安全架构](SECURITY_ARCHITECTURE-CN.md) |
 | 加密 UDP 数据报 | [PAXE](PAXE-CN.md) |
-| 使用加密原语 | [Sodium](SODIUM-CN.md) |
+| 使用加密原语 | [Security](CRYPTO_SECURITY-CN.md) |
 | 签名令牌与编码 JWT | [加密与 JWT](CRYPTO_SECURITY-CN.md) |
 | 覆盖编辑器类型提示 | [类型提示覆盖](TYPE_OVERRIDES-CN.md) |
 | 添加项目徽章 | [徽章](BADGES-CN.md) |

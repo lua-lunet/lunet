@@ -19,7 +19,7 @@ xmake build lunet-httpc
 # PAXE is fully exercised here: the crate is vendored (no network, no
 # credentials) and needs no system crypto library, so the FFI suite, the
 # Lua spec (inside xmake test below), the smoke and the two-process e2e
-# all run. ext/crypto (lunet.sodium) links the system libsodium
+# all run. ext/crypto (lunet.security) links the system libsodium
 # (libsodium-dev, the ordinary apt line in the Dockerfile).
 step "paxe crate tests (xmake test-paxe)"
 xmake test-paxe

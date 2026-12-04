@@ -4,7 +4,7 @@
 //! any other OS library and exports the lunet_sodium_* ABI. Independent of every
 //! other extension; nothing here touches any other module's state.
 //!
-//! SECURITY BOUNDARY, stated plainly (docs/SODIUM.md says the same):
+//! SECURITY BOUNDARY, stated plainly (docs/CRYPTO_SECURITY.md says the same):
 //! stateless hashing crosses no secrets; the HMAC KEY is ordinary Lua
 //! string data and does cross the FFI unguarded — a documented boundary.
 //! This surface is for ordinary primitives (checksums, JWT HS256,
@@ -628,7 +628,7 @@ mod ffi_tests {
     }
 
     // -------------------------------------------------------------------
-    // The lunet.sodium primitive surface. Known-answer vectors are from
+    // The lunet.security primitive surface. Known-answer vectors are from
     // independent implementations (FIPS 180-4 / RFC 4231-style inputs
     // recomputed with Python's hashlib/hmac against libsodium's FIXED
     // 32-byte HMAC key size), so a wrong binding here fails loudly.
@@ -835,11 +835,11 @@ mod ffi_tests {
             "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7"
         );
         let k2 = *b"01234567890123456789012345678901";
-        let (rc, out) = hmac_sha256(b"lunet.sodium known-answer", &k2);
+        let (rc, out) = hmac_sha256(b"lunet.security known-answer", &k2);
         assert_eq!(rc, RC_OK);
         assert_eq!(
             hex(&out),
-            "385bb9f6f70ceb6ae2c6a918e0fd024ff3cb38aca35f43cb9c67611ec1791662"
+            "fac8f98c31a6f54a5849d943ad3abb32da62add25abdd7a36ae487b206e966b3"
         );
         let k3: Vec<u8> = (0u8..32).collect();
         let (rc, out) = hmac_sha256(b"", &k3);

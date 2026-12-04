@@ -539,9 +539,9 @@ jobs:
         # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.so "$DIST_DIR/lunet/"
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (links the system libsodium like any other OS library).
-        cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         cp ext/crypto/target/release/liblunet_crypto.so "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -551,7 +551,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
         cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         cp ext/security/security.lua "$DIST_DIR/lunet/"
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -594,9 +594,9 @@ jobs:
         # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.dylib "$DIST_DIR/lunet/"
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (links the system libsodium like any other OS library).
-        cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         cp ext/crypto/target/release/liblunet_crypto.dylib "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -606,7 +606,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
         cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         cp ext/security/security.lua "$DIST_DIR/lunet/"
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -683,9 +683,9 @@ jobs:
         # self-contained with no system crypto library.
         Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
         Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (links the system libsodium like any other OS library).
-        Copy-Item ext\crypto\sodium.lua (Join-Path $dist "lunet")
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -695,7 +695,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         Copy-Item ext\http\http.lua, ext\http\http_context.lua, ext\http\http_caps.lua (Join-Path $dist "lunet")
         Copy-Item ext\http\router.lua (Join-Path $dist "lunet\http_router.lua")
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         Copy-Item ext\security\security.lua (Join-Path $dist "lunet")
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -762,17 +762,17 @@ jobs:
         local s = paxe.stats()
         assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
         paxe.shutdown()
-        -- lunet.sodium: known-answer vectors, straight from the archive.
-        local sodium = require("lunet.sodium")
+        -- lunet.security: known-answer vectors, straight from the archive.
+        local security = require("lunet.security")
         local function hex(str)
           return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
         end
-        assert(hex(sodium.sha256("abc")) ==
+        assert(hex(security.sha256("abc")) ==
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(sodium.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
+        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
           "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#sodium.random(32) == 32 and sodium.random(32) ~= sodium.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.sodium work from packaged archive")
+        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
+        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
         LUA
         "$VERIFY_DIR/lunet-run" "$VERIFY_DIR/verify_ext.lua"
         # The archive must also carry the PAXE protocol/integration doc (it
@@ -782,9 +782,9 @@ jobs:
         ARCHIVE_LIST="$(tar -tzf "$ARCHIVE")"
         grep -q '^./PAXE.md$' <<<"$ARCHIVE_LIST"
         grep -q '^./PAXE-CN.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./SODIUM.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./SODIUM-CN.md$' <<<"$ARCHIVE_LIST"
-        echo "VERIFY OK: PAXE.md, PAXE-CN.md, SODIUM.md and SODIUM-CN.md are bundled"
+        grep -q '^./CRYPTO_SECURITY.md$' <<<"$ARCHIVE_LIST"
+        grep -q '^./CRYPTO_SECURITY-CN.md$' <<<"$ARCHIVE_LIST"
+        echo "VERIFY OK: PAXE.md, PAXE-CN.md, CRYPTO_SECURITY.md and CRYPTO_SECURITY-CN.md are bundled"
 
     # Windows twin of the verify above: extract the just-built zip and
     # exercise every Rust ext module through the packaged binary, using
@@ -806,9 +806,9 @@ jobs:
           "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",
           "lunet\jsonic.lua", "lunet\dkjson-encode-v2.10.lua", "lunet\lunet_jsonic.dll",
           "lunet\paxe.lua", "lunet\lunet_paxe.dll",
-          "lunet\sodium.lua", "lunet\lunet_crypto.dll",
+          "lunet\security.lua", "lunet\lunet_crypto.dll",
           "lunet\http.lua", "lunet\http_context.lua", "lunet\http_router.lua", "lunet\http_caps.lua",
-          "PAXE.md", "PAXE-CN.md", "SODIUM.md", "SODIUM-CN.md"
+          "PAXE.md", "PAXE-CN.md", "CRYPTO_SECURITY.md", "CRYPTO_SECURITY-CN.md"
         )
         foreach ($f in $required) {
           if (-not (Test-Path (Join-Path $verify $f))) { throw "archive is missing $f" }
@@ -841,17 +841,17 @@ jobs:
         local s = paxe.stats()
         assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
         paxe.shutdown()
-        -- lunet.sodium: known-answer vectors, straight from the archive.
-        local sodium = require("lunet.sodium")
+        -- lunet.security: known-answer vectors, straight from the archive.
+        local security = require("lunet.security")
         local function hex(str)
           return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
         end
-        assert(hex(sodium.sha256("abc")) ==
+        assert(hex(security.sha256("abc")) ==
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(sodium.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
+        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
           "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#sodium.random(32) == 32 and sodium.random(32) ~= sodium.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.sodium work from packaged archive")
+        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
+        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
         '@
         $luaPath = Join-Path $verify "verify_ext.lua"
         Set-Content -Path $luaPath -Value $lua -Encoding ASCII

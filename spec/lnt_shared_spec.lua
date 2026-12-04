@@ -5,7 +5,7 @@
 -- (ext/lnt_shared/lnt_shared.lua) over the POSIX-only Rust library
 -- liblnt_shared (anonymous mmap + CLOCK_MONOTONIC).
 --
--- Module resolution mirrors spec/paxe_spec.lua and spec/sodium_spec.lua:
+-- Module resolution mirrors spec/paxe_spec.lua and spec/security_spec.lua:
 -- the loader is the Lua file ext/lnt_shared/lnt_shared.lua, not a C
 -- module; package.preload routes require("lunet.lnt_shared") to the
 -- dev-tree loader explicitly. The native library is lazy-loaded -- the

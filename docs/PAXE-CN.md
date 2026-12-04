@@ -32,7 +32,7 @@ xmake test-paxe      # 该 crate 的 FFI 边界测试套件（debug + release）
 - `ext/paxe/target/release/liblunet_paxe.so`（Linux）、`.dylib`（macOS）、`lunet_paxe.dll`（Windows）
 - 加载器是 `ext/paxe/paxe.lua`；`LUNET_PAXE_LIB` 可覆盖它加载的库路径
 - 发布归档将两者一并打包为 `lunet/paxe.lua` 加旁边的动态库，自包含（Rust 加密核心编译在内）
-- libsodium 原语（SHA-256、HMAC、randombytes、base64、Argon2id）位于独立的 cdylib `liblunet_crypto` 中，由 `lunet/sodium.lua` 加载 - 见 [`SODIUM-CN.md`](SODIUM-CN.md)。PAXE 的 cdylib 只导出自己的协议 ABI；两个库不共享任何状态。
+- libsodium 原语（SHA-256、HMAC、randombytes、base64、Argon2id）位于独立的 cdylib `liblunet_crypto` 中，由 `lunet/security.lua` 加载 - 见 [`CRYPTO_SECURITY-CN.md`](CRYPTO_SECURITY-CN.md)。PAXE 的 cdylib 只导出自己的协议 ABI；两个库不共享任何状态。
 
 ## 从 lunet 视角看的线路格式
 

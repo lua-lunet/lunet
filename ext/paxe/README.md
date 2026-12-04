@@ -7,9 +7,9 @@ opening datagrams, per-socket UDP protection, and the counters that diagnose
 drops. It is not a general crypto module.
 
 The generic crypto primitives (SHA-256, HMAC-SHA-256, randombytes, base64,
-and password hashing) live in `ext/crypto` and are **not** part of this
-transport. Do not grow this directory into a shadow crypto surface — see
-`docs/SODIUM.md` for the sanctioned growth rule, which applies to
-`ext/crypto`, not here.
+and password hashing) live in `lunet.security` (`ext/security`) and are
+**not** part of this transport. Do not grow this directory into a shadow
+crypto surface — see `docs/CRYPTO_SECURITY.md` for the sanctioned growth
+rule, which applies to the crypto extension, not here.
 
 See `docs/PAXE.md` for the full Lua API and wire format.

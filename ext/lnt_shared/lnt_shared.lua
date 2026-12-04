@@ -115,7 +115,7 @@ local function find_lib()
 
   -- 2. Determine the platform suffix and prefix: Windows cdylib naming
   --    differs from Unix (.dll, no "lib" prefix). Same rule as paxe.lua
-  --    and sodium.lua. On Unix, io.popen may return nil in restricted
+  --    and security.lua. On Unix, io.popen may return nil in restricted
   --    environments; fall back to "so".
   local suffix, prefix = "so", "lib"
   if package.config:sub(1, 1) == "\\" then

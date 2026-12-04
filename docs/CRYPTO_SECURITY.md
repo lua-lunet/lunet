@@ -1,20 +1,25 @@
-# Security: HMAC + JWT Extension Module
+# Security: Crypto Primitives + HMAC + JWT Extension Module
 
-`lunet.security` is an opt-in Lua wrapper that gives lunet applications the
-authenticated-token layer every web app needs: HMAC-SHA-256 sign/verify,
-base64url helpers, and JWT HS256 (`encode` / `decode`).
+`lunet.security` is an opt-in Lua module that gives lunet applications the
+crypto primitives and the authenticated-token layer every web app needs: the
+seven libsodium primitives (SHA-256, HMAC-SHA-256, randombytes, base64
+encode/decode, Argon2id password hashing), HMAC-SHA-256 sign/verify, base64url
+helpers, and JWT HS256 (`encode` / `decode`).
 
 The virtue is whose crypto it is: every cryptographic byte-level operation is
-libsodium's, reached through the FFI (`liblunet_crypto`, via `lunet.sodium`) - 
-the wrapper implements no crypto itself. The one composition it does in Lua is
-HMAC-SHA-256 built on `lunet.sodium.sha256` per RFC 2104 (a key-padding step - 
-see "Key handling" below), and claims JSON goes through `lunet.jsonic`.
+libsodium's, reached through the FFI (`liblunet_crypto`) - the wrapper
+implements no crypto itself. The one composition it does in Lua is
+HMAC-SHA-256 for arbitrary-length keys built on `lunet.security.sha256` per RFC
+2104 (a key-padding step - see "Key handling" below), and claims JSON goes
+through `lunet.jsonic`.
 
 ## Overview
 
+- `lunet.security` primitives - SHA-256, HMAC-SHA-256, `random`, base64
+  encode/decode, Argon2id `pwhash_str` / `pwhash_str_verify`, plus the
+  `BYTES` and `BASE64_VARIANT_*` constants.
 - `security.crypto` - HMAC-SHA-256 `sign` / `verify` (constant-time compare)
-  and unpadded base64url `b64url_encode` / `b64url_decode`, all over
-  `lunet.sodium`.
+  and unpadded base64url `b64url_encode` / `b64url_decode`.
 - `security.jwt` - HS256 `encode` / `decode` over `security.crypto` +
   `lunet.jsonic`: canonical `{alg="HS256", typ="JWT"}` header, type-checked
   header and claims, constant-time signature verification, `exp` enforced -
@@ -26,29 +31,63 @@ The extension declares what it needs, the operator installs it:
 
 | Dependency | When | Why |
 |------------|------|-----|
-| libsodium (via `liblunet_crypto`) | Always - `lunet.sodium` is required at load time | HMAC-SHA-256 and base64 primitives |
+| libsodium (via `liblunet_crypto`) | Always - required at load time | The seven primitives; everything else is composed on top of them |
 | `lunet.jsonic` | JWT only - loaded on first use | Claims JSON encode/decode; the loader ships in the archive beside this module (its native decoder is built on every platform) |
 
-In a release archive the loaders sit side by side in `lunet/` and resolve
-through the runtime's `lunet/?.lua` path entry - see
+In a release archive the loader and the cdylib sit side by side in `lunet/`
+and resolve through the runtime's `lunet/?.lua` path entry - see
 [docs/RELEASE-LAYOUT.md](RELEASE-LAYOUT.md). From the repository, or in any
-LuaJIT program, load the files directly:
+LuaJIT program, load the file directly:
 
 ```lua
 local security = require("lunet.security")
 local crypto, jwt = security.crypto, security.jwt
 ```
 
-`require("lunet.security")` fails outright when `lunet.sodium` cannot find
-`liblunet_crypto` (build it with `xmake build-crypto`); a missing `lunet.jsonic`
+`require("lunet.security")` fails outright when `liblunet_crypto` cannot be
+found (build it with `xmake build-crypto`); a missing `lunet.jsonic`
 only breaks `jwt.*`, on first use, with an error naming the dependency.
+
+## Crypto primitives
+
+The seven primitives are one-shot, stateless functions over the standalone
+crypto cdylib (`liblunet_crypto`), which links the system libsodium like any
+other OS library. Hash and random outputs are **raw binary strings** (32 bytes
+for the hash functions, `n` bytes for random). Hex formatting is the caller's
+job.
+
+| Function | Purpose | libsodium primitive |
+|----------|---------|---------------------|
+| `security.sha256(data)` | checksums, content digests | `crypto_hash_sha256` |
+| `security.hmac_sha256(data, key)` | JWT HS256 primitive, MACs (key exactly 32 bytes) | `crypto_auth_hmacsha256` |
+| `security.random(n)` | unpredictable bytes (ids, salts, nonces) | `randombytes_buf` |
+| `security.base64_encode(data, variant)` | base64 encoding under a variant | `sodium_bin2base64` |
+| `security.base64_decode(data, variant)` | base64 decoding under a variant | `sodium_base642bin` |
+| `security.pwhash_str(password, opts?)` | Argon2id password hashing (interactive limits by default; `opts.opslimit`/`opts.memlimit` override) | `crypto_pwhash_str` |
+| `security.pwhash_str_verify(password, hash)` | Argon2id password verification | `crypto_pwhash_str_verify` |
+
+- `security.BYTES` - digest/tag size of `sha256` and `hmac_sha256` outputs
+  (32), read from the linked library's allocation.
+- `security.BASE64_VARIANT_ORIGINAL` (1), `..._ORIGINAL_NO_PADDING` (3),
+  `..._URLSAFE` (5), `..._URLSAFE_NO_PADDING` (7) - libsodium's own macro
+  values for `base64_encode` / `base64_decode`. `URLSAFE_NO_PADDING` is the
+  JWT profile: tokens travel in headers and never carry `=`. Never restate
+  them as bare integers in user code.
+
+Error convention: malformed arguments raise (a bug in the calling script);
+operational failures (libsodium could not be initialised - an environment
+property) return `nil, message`.
+
+In a release archive the loader and the cdylib are co-located under `lunet/`:
+`LUNET_CRYPTO_LIB` overrides the cdylib path when the library is moved
+elsewhere.
 
 ## Lua API (`lunet.security`)
 
 ### `security.crypto.sign(data, key) -> tag`
 
 HMAC-SHA-256 over the RAW secret octets, composed per RFC 2104 on
-`lunet.sodium.sha256`. Returns the raw 32-byte tag - bit-identical to plain
+`lunet.security.sha256`. Returns the raw 32-byte tag - bit-identical to plain
 HMAC-SHA-256 for every key length.
 
 `key` may be any non-empty string - see "Key handling" below. Malformed
@@ -66,15 +105,15 @@ re-raised rather than silently reported as a bad signature.
 ### `security.crypto.b64url_encode(data) -> b64`
 
 Encode as unpadded base64url - the JWT profile: the URL-safe alphabet (`-`,
-`_`) and no `=` padding - using `lunet.sodium`'s URLSAFE variant. Malformed
-arguments raise with the underlying library's diagnostic, like `lunet.sodium`
+`_`) and no `=` padding - using `lunet.security`'s URLSAFE variant. Malformed
+arguments raise with the underlying library's diagnostic, like `lunet.security`
 itself.
 
 ### `security.crypto.b64url_decode(data) -> bytes`
 
 Decode unpadded base64url back to bytes through the same variant. Malformed
 input raises with the underlying library's diagnostic (the
-`lunet.sodium.base64_decode` convention) - `jwt.decode` converts that into
+`lunet.security.base64_decode` convention) - `jwt.decode` converts that into
 its named `malformed` error because token bytes are untrusted input, while
 direct callers keep the raise.
 
@@ -157,9 +196,10 @@ the bytes a standard JWT library signs with and verifies against. This module
 produces and accepts precisely those tags, for a secret of any length.
 
 libsodium's `crypto_auth_hmacsha256` fixes the HMAC key at exactly 32 bytes, and
-`lunet.sodium` deliberately refuses any other length rather than silently pad or
-truncate - so the module composes HMAC-SHA-256 in Lua on `lunet.sodium.sha256`
-(still libsodium's hash, through the FFI), following RFC 2104:
+`lunet.security.hmac_sha256` deliberately refuses any other length rather than
+silently pad or truncate - so `crypto.sign` composes HMAC-SHA-256 in Lua on
+`lunet.security.sha256` (still libsodium's hash, through the FFI), following
+RFC 2104:
 
 - a **key longer than the 64-byte block is hashed first** - the standard's own
   reduction, so long keys produce exactly the tags plain HMAC-SHA-256 produces;
@@ -202,25 +242,40 @@ local function auth_user(header)
 end
 ```
 
+## Security boundary
+
+The HMAC key crosses the FFI as ordinary Lua string data - unguarded. This
+surface is for ordinary primitives (checksums, JWT HS256, passwords), not key
+custody. The cdylib binds through an explicit handle: a user-owned libsodium
+loaded into the same process cannot capture the lookup, and there is no
+wholesale export of the libsodium namespace (a symbol-collision hazard with
+user-loaded sodiums). The cdylib initialises its own libsodium instance; a
+process that also loads the PAXE cdylib runs a second instance, and the two
+libraries' `random` draws are not one shared generator (both draw from the OS
+CSPRNG).
+
 ## Packaging
 
-`lunet/security.lua` ships in every release archive beside `sqlite3.lua` - 
+`lunet/security.lua` ships in every release archive beside `sqlite3.lua` -
 a Lua module with no binary of its own; its crypto is libsodium's, linked
-via `liblunet_crypto`. `lunet/sodium.lua`, `lunet/paxe.lua` and
-`lunet/jsonic.lua` (the dependencies) ship alongside it; see
+via `liblunet_crypto`. `lunet/liblunet_crypto.*` (the cdylib), `lunet/paxe.lua`
+and `lunet/jsonic.lua` (the dependencies) ship alongside it; see
 [docs/RELEASE-LAYOUT.md](RELEASE-LAYOUT.md).
 
 ## Tests
 
-`spec/security_spec.lua` covers: independent-implementation HMAC known-answer
-vectors over the raw secret (RFC 4231 test cases 1 and 2 verbatim through the
-raw path, cases 5 and 7 through the standard hash-the-key path, and an
-externally computed short-secret signature for a fixed JWT signing input), the
-negative pin that subkey-derived tags do not verify, per-byte tamper rejection, base64url RFC 4648 vectors and binary round-trips, JWT
-encode/decode round-trips (including a standard-library token with a short raw
-secret), the `exp` policy, the alg-confusion defence, and every named error
-string. The suite pends cleanly when `liblunet_crypto` (or jsonic's native
-decoder) has not been built.
+`spec/security_spec.lua` covers: the primitive known-answer vectors (FIPS
+180-4 SHA-256, independently computed HMAC-SHA-256, base64 variant values and
+RFC 4648 vectors, Argon2id round-trips and error conventions in
+independent-implementation HMAC known-answer vectors over the raw secret (RFC
+4231 test cases 1 and 2 verbatim through the raw path, cases 5 and 7 through
+the standard hash-the-key path, and an externally computed short-secret
+signature for a fixed JWT signing input), the negative pin that subkey-derived
+tags do not verify, per-byte tamper rejection, base64url RFC 4648 vectors and
+binary round-trips, JWT encode/decode round-trips (including a standard-library
+token with a short raw secret), the `exp` policy, the alg-confusion defence,
+and every named error string. The suite pends cleanly when `liblunet_crypto`
+(or jsonic's native decoder) has not been built.
 
 ## References
 
@@ -231,5 +286,7 @@ decoder) has not been built.
 - RFC 7518 - JSON Web Algorithms (HS256: HMAC with SHA-256 over the raw secret
   octets)
 - RFC 7515/7519 - JSON Web Signature / JSON Web Token
-- [docs/SODIUM.md](SODIUM.md) - the underlying primitives and their security
-  boundary (the HMAC key crosses the FFI as ordinary Lua string data)
+- [libsodium documentation - SHA-2](https://doc.libsodium.org/hashing/sha-2)
+- [libsodium documentation - HMAC-SHA-2](https://doc.libsodium.org/advanced/hmac-sha2)
+- [libsodium documentation - Generating random data](https://doc.libsodium.org/generating_random_data)
+- [libsodium documentation - Base64](https://doc.libsodium.org/helpers/base64)

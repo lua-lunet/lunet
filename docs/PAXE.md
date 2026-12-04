@@ -32,7 +32,7 @@ The build resolves paxe-core from the public upstream repo pinned to a released 
 - `ext/paxe/target/release/liblunet_paxe.so` (Linux), `.dylib` (macOS), `lunet_paxe.dll` (Windows)
 - The loader is `ext/paxe/paxe.lua`; `LUNET_PAXE_LIB` overrides the library path it loads
 - Release archives ship both as `lunet/paxe.lua` + the cdylib beside it, self-contained (the Rust crypto core is compiled in)
-- The libsodium primitives (SHA-256, HMAC, randombytes, base64, Argon2id) live in a separate cdylib, `liblunet_crypto`, loaded by `lunet/sodium.lua` - see [`SODIUM.md`](SODIUM.md). PAXE's cdylib exports only its own protocol ABI; the two libraries share no state.
+- The libsodium primitives (SHA-256, HMAC, randombytes, base64, Argon2id) live in a separate cdylib, `liblunet_crypto`, loaded by `lunet/security.lua` - see [`CRYPTO_SECURITY.md`](CRYPTO_SECURITY.md). PAXE's cdylib exports only its own protocol ABI; the two libraries share no state.
 
 ## Wire format, as seen from lunet
 

@@ -18,13 +18,13 @@
 
 describe("http probe expectations", function()
   local spec_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "spec"
-  package.preload["lunet.sodium"] = function()
-    return assert(loadfile(spec_dir .. "/../ext/crypto/sodium.lua"))()
+  package.preload["lunet.security"] = function()
+    return assert(loadfile(spec_dir .. "/../ext/security/security.lua"))()
   end
 
-  local ok, sodium = pcall(require, "lunet.sodium")
+  local ok, security = pcall(require, "lunet.security")
   if not ok then
-    pending("lunet.sodium not built (xmake build-crypto)", function() end)
+    pending("lunet.security not built (xmake build-crypto)", function() end)
     return
   end
 
@@ -41,7 +41,7 @@ describe("http probe expectations", function()
     local f = assert(io.open(path, "rb"))
     local data = f:read("*a")
     f:close()
-    local digest = assert(sodium.sha256(data))
+    local digest = assert(security.sha256(data))
     return (digest:gsub(".", function(c) return string.format("%02x", c:byte()) end))
   end
 

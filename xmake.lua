@@ -210,7 +210,7 @@ option("lunet_ext_crypto")
     set_default(true)
     set_values("y", "n")
     set_showmenu(true)
-    set_description("Build the crypto Rust cdylib (lunet.sodium) and run its specs. Disable on machines without libsodium dev headers.")
+    set_description("Build the crypto Rust cdylib (lunet.security) and run its specs. Disable on machines without libsodium dev headers.")
 option_end()
 option("lunet_ext_lnt_shared")
     set_default(true)
@@ -446,8 +446,8 @@ target("lunet-bin")
     -- lua path entry — same convention as the sqlite3 Lua loader. The
     -- router's source file (ext/http/router.lua) installs under its
     -- module name, http_router.lua. lunet.security (ext/security/
-    -- security.lua) ships the same way: pure Lua over lunet.sodium and
-    -- lunet.jsonic, no binary of its own.
+    -- security.lua) ships the same way: pure Lua over the liblunet_crypto
+    -- cdylib and lunet.jsonic, no binary of its own.
     after_build(function (target)
         local moddir = path.join(target:targetdir(), "lunet")
         if not os.isdir(moddir) then
@@ -976,7 +976,7 @@ task("test")
         if LUNET_EXT.postgres then os.exec("xmake build lunet-postgres") end
         -- The Rust cdylibs (paxe, crypto) are built by their own tasks so
         -- their specs can never silently pend: paxe goes pending when
-        -- liblunet_paxe is absent, sodium/security/http-probe when
+        -- liblunet_paxe is absent, security/http-probe when
         -- liblunet_crypto is. A machine without cargo surfaces red here,
         -- not a pending suite.
         if LUNET_EXT.paxe then os.exec("xmake build-paxe") end
@@ -1050,7 +1050,7 @@ task("test")
         if not LUNET_EXT.mysql then skip_specs["mysql_spec.lua"] = true end
         if not LUNET_EXT.postgres then skip_specs["postgres_spec.lua"] = true end
         if not LUNET_EXT.paxe then skip_specs["paxe_spec.lua"] = true end
-        if not LUNET_EXT.crypto then skip_specs["http_probe_spec.lua"] = true; skip_specs["security_spec.lua"] = true; skip_specs["sodium_spec.lua"] = true end
+        if not LUNET_EXT.crypto then skip_specs["http_probe_spec.lua"] = true; skip_specs["security_spec.lua"] = true end
         if not LUNET_EXT.jsonic then skip_specs["http_spec.lua"] = true; skip_specs["jsonic_boot_spec.lua"] = true; skip_specs["jsonic_spec.lua"] = true; skip_specs["security_spec.lua"] = true end
         if not LUNET_EXT.lnt_shared then skip_specs["lnt_shared_spec.lua"] = true end
         local spec_files = {}

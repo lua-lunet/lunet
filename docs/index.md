@@ -28,7 +28,7 @@ On Windows, download and unzip [`lunet-windows-amd64.zip`](https://github.com/lu
 | Make outbound HTTPS requests | [HTTP client](HTTPC.md) |
 | Deploy behind an edge proxy | [Security architecture](SECURITY_ARCHITECTURE.md) |
 | Encrypt UDP datagrams | [PAXE](PAXE.md) |
-| Use crypto primitives | [Sodium](SODIUM.md) |
+| Use crypto primitives | [Security](CRYPTO_SECURITY.md) |
 | Sign tokens and encode JWTs | [Crypto and JWT](CRYPTO_SECURITY.md) |
 | Override editor type hints | [Type overrides](TYPE_OVERRIDES.md) |
 | Add project badges | [Badges](BADGES.md) |

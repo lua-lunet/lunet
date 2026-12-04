@@ -13,12 +13,13 @@ a released tag, not a vendored tree.
 
 It does NOT own, and must never absorb, the generic libsodium crypto surface
 (SHA-256, HMAC-SHA-256, randombytes, base64, Argon2id password hashing, …).
-Those primitives live under `ext/crypto` and are shared by every consumer, not
-just the PAXE datagram path. Do not add crypto primitives here, and do not
-re-introduce `sodium.lua` into this directory.
+Those primitives live in `lunet.security` (`ext/security`, over the
+`liblunet_crypto` cdylib) and are shared by every consumer, not just the PAXE
+datagram path. Do not add crypto primitives here, and do not re-introduce a
+standalone crypto loader into this directory.
 
 ## References
 
 - Protocol core: https://github.com/lua-lunet/paxe-core
 - This directory's upstream mirror: https://github.com/lua-lunet/lunet/tree/main/ext/paxe
-- Crypto surface: `ext/crypto/` (moved out of here)
+- Crypto surface: `ext/security/` via `liblunet_crypto` (moved out of here)

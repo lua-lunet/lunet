@@ -45,7 +45,7 @@ SQLite 驱动装 `libsqlite3-0`，`lunet.httpc` 装 `libcurl4`）。完整的依
 |------|--------|
 | `lunet-run` | 独立可执行文件 - 直接运行 Lua 应用 |
 | `lunet.so` | `require("lunet")` 使用的核心共享库 |
-| `lunet/` | 预构建扩展模块：`sqlite3` 驱动为 `sqlite3core.so` + 其 `sqlite3.lua` 加载器（完整参考：`ext/sqlite3/SQLITE-CN.md`）、`mysql` / `postgres` 驱动 + 事务包装、`httpc`、Rust 扩展（`lnt_shared`、`jsonic`、`paxe`、`sodium`）的 `.so` / `.dylib` / `.dll` - 规范清单见 [docs/RELEASE-LAYOUT-CN.md](docs/RELEASE-LAYOUT-CN.md) |
+| `lunet/` | 预构建扩展模块：`sqlite3` 驱动为 `sqlite3core.so` + 其 `sqlite3.lua` 加载器（完整参考：`ext/sqlite3/SQLITE-CN.md`）、`mysql` / `postgres` 驱动 + 事务包装、`httpc`、Rust 扩展（`lnt_shared`、`jsonic`、`paxe`）的 `.so` / `.dylib` / `.dll` - 规范清单见 [docs/RELEASE-LAYOUT-CN.md](docs/RELEASE-LAYOUT-CN.md) |
 | `types/` | 用于编辑器补全的 LuaCATS 注解 |
 | `*.md` | 随附文档 |
 
@@ -74,8 +74,8 @@ Lunet 采用**模块化设计**。只构建你需要的：
  - `lunet.jsonic` - dkjson 风格的编解码；解码通过 Rust FFI 封装 [jsonic](https://github.com/g1mv/jsonic)（`xmake build-jsonic`）
 - **数据报加密**（可选 Rust 扩展，全平台）：
  - `lunet.paxe` - 通过 Rust FFI 的 AES-256-GCM 数据报加密，编译进自包含的 Rust 加密核心（`xmake build-paxe`；参考：[docs/PAXE-CN.md](docs/PAXE-CN.md)）
- - **加密 / JWT**（Lua 模块，本身无二进制 - 其加密是经 `lunet.sodium`，由 FFI 调用独立 cdylib `liblunet_crypto` 中的 libsodium 实现）：
- - `lunet.security` - 基于 `lunet.sodium` + `lunet.jsonic` 的 HMAC-SHA-256 签名/验证、base64url 与 JWT HS256（参考：[docs/CRYPTO_SECURITY-CN.md](docs/CRYPTO_SECURITY-CN.md)）
+ - **加密 / JWT**（Lua 模块，本身无二进制 - 其加密是经 `liblunet_crypto` cdylib 中的 libsodium 实现）：
+ - `lunet.security` - SHA-256 / HMAC / random / base64 / pwhash 原语、HMAC-SHA-256 签名/验证、base64url 与 JWT HS256（参考：[docs/CRYPTO_SECURITY-CN.md](docs/CRYPTO_SECURITY-CN.md)）
 
 只构建一个数据库驱动，而不是全部。没有未使用的依赖。不需要为从未使用的库打安全补丁。
 

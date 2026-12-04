@@ -5,7 +5,7 @@
 -- The include/lunet_lua.h header enforces this at compile time.
 
 set_project("lunet")
-set_version("0.2.0")
+set_version("0.20.0")
 set_xmakever("3.1.2")
 set_languages("c99")
 

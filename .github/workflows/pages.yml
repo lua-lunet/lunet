@@ -61,7 +61,7 @@ jobs:
         run: |
           timeout 180 sudo apt-get update -qq
           timeout 180 sudo apt-get install -y -qq luajit luarocks
-          timeout 180 luarocks --lua-version=5.1 install tl 0.24.8-1
+          timeout 180 luarocks --lua-version=5.1 install --local tl 0.24.8-1
           echo "$HOME/.luarocks/bin" >> "$GITHUB_PATH"
 
       - name: Build the book

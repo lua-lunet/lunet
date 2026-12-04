@@ -1081,10 +1081,23 @@ task_end()
 task("check-types")
     set_menu {
         usage = "xmake check-types",
-        description = "Validate LuaCATS annotations with lua-language-server"
+        description = "Validate LuaCATS annotations and Teal tooling types"
     }
     on_run(function ()
         import("core.base.json")
+        local teal_files = os.files(path.join(os.projectdir(), "tooling", "lib", "*.tl"))
+        assert(#teal_files > 0, "no Teal tooling files found under tooling/lib")
+        local rock_show = os.iorunv("luarocks", {"--lua-version=5.1", "show", "tl"})
+        local commands = rock_show:match("Commands:(.-)\nModules:") or rock_show:match("Commands:(.*)$")
+        local command, parenthetical
+        if commands then
+            command, parenthetical = commands:match("([^\r\n]-)%s+%(([^)]+)%)")
+            command = command and command:match("^%s*(.-)%s*$")
+        end
+        local tl_bin = command and command:match("[/\\]") and command or parenthetical
+        assert(tl_bin, "tl is not installed for the LuaJIT 5.1 ABI")
+        local tl_output = os.iorunv(tl_bin, {"check", table.unpack(teal_files)})
+        if tl_output and #tl_output > 0 then print(tl_output) end
         local luals = "lua-language-server"
         local ok = os.execv(luals, {"--version"}, {try = true})
         assert(ok == 0, "lua-language-server not found on PATH. Install via contributing/deps/ (macOS: brew install lua-language-server, Debian: contributing/deps/debian.sh)")

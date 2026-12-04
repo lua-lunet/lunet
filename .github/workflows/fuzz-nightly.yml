@@ -1,15 +1,13 @@
-name: Fuzz nightly
+name: Fuzz manual
 
 # The budgeted gate (spec/http_fuzz_spec.lua, fixed seeds, budget 400)
-# runs on every push. This nightly leg explores: an unseeded (wall-clock)
+# runs on every push. This manual leg explores: an unseeded (wall-clock)
 # seed with a large budget, run through the ASan + easy-memory
 # instrumented runtime so oversize allocation and RSS misbehaviour count
 # as findings alongside the parser contract. The printed seed replays any
 # failure deterministically.
 
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

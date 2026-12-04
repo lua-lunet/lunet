@@ -29,6 +29,16 @@ on:
         description: 'Comma-separated targets to build (empty = all): linux-amd64, linux-arm64, macos, windows'
         required: false
         default: ''
+      require_vcpkg_cache_hit:
+        description: 'Require an exact vcpkg binary-cache hit with zero package builds'
+        required: false
+        default: false
+        type: boolean
+      require_warm_caches:
+        description: 'Require exact Linux libsodium and Lua QA cache hits'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -152,23 +162,56 @@ jobs:
       with:
         ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
-    - name: Cache vcpkg
-      uses: actions/cache@v4
+    - name: Prepare vcpkg binary cache
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
+    - name: Restore vcpkg binary cache
+      if: runner.os == 'Windows'
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
       with:
-        path: |
-          vcpkg/installed
-          vcpkg/packages
-        key: ${{ runner.os }}-vcpkg-${{ hashFiles('xmake.lua') }}-${{ hashFiles('vcpkg.json', 'ports/*/vcpkg.json') }}
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-
+          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -183,12 +226,24 @@ jobs:
       with:
         vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
       env:
-        VCPKG_BINARY_SOURCES: 'clear;nuget,readwrite'
+        VCPKG_DEFAULT_TRIPLET: x64-windows
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
 
     - name: Install Dependencies (Windows)
       if: runner.os == 'Windows'
+      id: vcpkg-deps
       shell: pwsh
-      run: pwsh contributing/deps/windows.ps1
+      env:
+        VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
+      run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
+
+    - name: Save vcpkg binary cache
+      if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure (Unix)
       if: runner.os != 'Windows'
@@ -246,10 +301,18 @@ jobs:
     - name: Setup Rust toolchain
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache cargo artifacts
+    - name: Cache Rust extension artifacts
       uses: Swatinem/rust-cache@v2
       with:
-        shared-key: ${{ runner.os }}-rust-ext
+        shared-key: ${{ runner.os }}-rust-ext-release-debug-${{ hashFiles('ext/lnt_shared/Cargo.toml', 'ext/lnt_shared/Cargo.lock', 'ext/jsonic/Cargo.toml', 'ext/jsonic/Cargo.lock') }}
+        workspaces: |
+          ext/lnt_shared -> target
+          ext/jsonic -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST"
 
     - name: Build Rust ext modules
       shell: bash
@@ -268,7 +331,7 @@ jobs:
         cargo test --manifest-path ext/jsonic/Cargo.toml
 
     # On Linux, contributing/deps/sodium-src.sh installs a source-built
-    # libsodium (1.0.22) to /tmp/libsodium so the PAXE cdylib gets
+    # libsodium (1.0.22) to the runner temp directory so the PAXE cdylib gets
     # AES-256-GCM on ARM64 (libsodium <1.0.20 lacks ARM Crypto Extensions
     # support, and 1.0.21 does not compile on aarch64 with GCC). macOS gets
     # Homebrew 1.0.22; Windows gets vcpkg's. The env var is the priority-1
@@ -277,7 +340,7 @@ jobs:
     # the core's link directives.
     - name: Set PAXE libsodium path (Linux)
       if: runner.os == 'Linux'
-      run: echo "PAXE_SODIUM_LIB_DIR=/tmp/libsodium/lib" >> "$GITHUB_ENV"
+      run: echo "PAXE_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
 
     # ext/crypto links its own STATIC libsodium through its build.rs
     # (zero crate dependencies): LUNET_CRYPTO_SODIUM_LIB_DIR is the
@@ -288,11 +351,40 @@ jobs:
     # the paxe build already requires.
     - name: Set crypto libsodium path (Linux)
       if: runner.os == 'Linux'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=/tmp/libsodium/lib" >> "$GITHUB_ENV"
+      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
 
     - name: Set crypto libsodium path (macOS)
       if: runner.os == 'macOS'
       run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=$(brew --prefix libsodium)/lib" >> "$GITHUB_ENV"
+
+    - name: Fingerprint static libsodium
+      id: sodium-fingerprint
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" == "Linux" ]]; then
+          archive="$RUNNER_TEMP/libsodium/lib/libsodium.a"
+          if [[ ! -f "$archive" ]]; then
+            archive="/tmp/libsodium/lib/libsodium.a"
+          fi
+        elif [[ "$RUNNER_OS" == "macOS" ]]; then
+          archive="$(brew --prefix libsodium)/lib/libsodium.a"
+        else
+          archive="$GITHUB_WORKSPACE/vcpkg/installed/x64-windows/lib/libsodium.lib"
+        fi
+        test -f "$archive"
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          hash=$(shasum -a 256 "$archive" | awk '{print $1}')
+        else
+          hash=$(sha256sum "$archive" | awk '{print $1}')
+        fi
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Cache PAXE target
+      uses: actions/cache@v4
+      with:
+        path: ext/paxe/target
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.95.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
 
     # PAXE (ext/paxe): the C ABI cdylib. The protocol core is vendored
     # byte-exact from the upstream release tag at ext/paxe/paxe-core
@@ -307,7 +399,9 @@ jobs:
     # not from --manifest-path.
     - name: Build PAXE Rust crate
       working-directory: ext/paxe
-      run: cargo build --release
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo build --release --offline --locked
 
     # This crate's tests — the FFI boundary ones — run here, after the
     # toolchain and dependencies are in place and before the artefact is
@@ -322,7 +416,9 @@ jobs:
     # The Lua-side spec still exercises the real cdylib on every run.
     - name: Test PAXE Rust crate
       working-directory: ext/paxe
-      run: cargo test
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo test --offline --locked
 
     # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
     # confirm the artefact under the expected per-platform name rather than
@@ -339,20 +435,36 @@ jobs:
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
 
+    - name: Cache crypto artifacts
+      uses: Swatinem/rust-cache@v2
+      env:
+        CARGO_NET_OFFLINE: "true"
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
+
     # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
     # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Same fully-offline story as paxe; zero crate dependencies. The crate
-    # pins its own toolchain, so cargo must run with the crate dir as cwd
-    # (rustup resolves rust-toolchain.toml from the cwd).
+    # Same fully-offline story as paxe; zero crate dependencies. It uses the
+    # job's active Rust toolchain, with the crate directory as cwd.
     - name: Build crypto Rust crate
       working-directory: ext/crypto
-      run: cargo build --release
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo build --release --offline --locked
 
     # The crate's FFI known-answer tests, mirroring the paxe step above:
     # stop the job on a wrong primitive before a bad cdylib is packaged.
     - name: Test crypto Rust crate
       working-directory: ext/crypto
-      run: cargo test
+      env:
+        CARGO_NET_OFFLINE: "true"
+      run: cargo test --offline --locked
 
     # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
     # prefix on Windows).
@@ -992,7 +1104,33 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Run socket regression suite
@@ -1022,8 +1160,36 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1059,23 +1225,56 @@ jobs:
       with:
         ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
-    - name: Cache vcpkg
-      uses: actions/cache@v4
+    - name: Prepare vcpkg binary cache
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
+    - name: Restore vcpkg binary cache
+      if: runner.os == 'Windows'
+      id: vcpkg-cache
+      uses: actions/cache/restore@v4
       with:
-        path: |
-          vcpkg/installed
-          vcpkg/packages
-        key: ${{ runner.os }}-vcpkg-${{ hashFiles('xmake.lua') }}-${{ hashFiles('vcpkg.json', 'ports/*/vcpkg.json') }}
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+        key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
-          ${{ runner.os }}-vcpkg-
+          windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
 
     - name: Install xmake
       uses: xmake-io/github-action-setup-xmake@v1
       with:
         xmake-version: "3.1.2"
 
+    - name: Cache libsodium
+      id: sodium-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/libsodium
+        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
+
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Linux caches
+      if: runner.os == 'Linux' && inputs.require_warm_caches == true
+      env:
+        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: |
+        test "$SODIUM_CACHE_HIT" = "true"
+        test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
+      env:
+        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
+        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1090,12 +1289,24 @@ jobs:
       with:
         vcpkgGitCommitId: '66c0373dc7fca549e5803087b9487edfe3aca0a1'
       env:
-        VCPKG_BINARY_SOURCES: 'clear;nuget,readwrite'
+        VCPKG_DEFAULT_TRIPLET: x64-windows
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
 
     - name: Install Dependencies (Windows)
       if: runner.os == 'Windows'
+      id: vcpkg-deps
       shell: pwsh
-      run: pwsh contributing/deps/windows.ps1
+      env:
+        VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
+      run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
+
+    - name: Save vcpkg binary cache
+      if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure EasyMem + ASAN (Unix)
       if: runner.os != 'Windows'
@@ -1198,6 +1409,19 @@ jobs:
       uses: xmake-io/github-action-setup-xmake@v1
       with:
         xmake-version: "3.1.2"
+    - name: Cache Lua QA rocks
+      id: lua-qa-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.luarocks
+        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+
+    - name: Require warm Lua QA cache
+      if: inputs.require_warm_caches == true
+      env:
+        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+      run: test "$LUA_QA_CACHE_HIT" = "true"
+
     - name: Install QA deps
       run: |
         bash contributing/deps/debian.sh --ci --qa-only
@@ -1240,59 +1464,3 @@ jobs:
               exit 1
             fi
           done
-
-  publish-release:
-    name: Publish release
-    if: (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.ref, 'v'))) && needs.detect-changes.outputs.docs_only != 'true'
-    needs: [detect-changes, build, embed-scripts, easy-memory, lua-qa, stress]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 30
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-        fetch-depth: 0  # full tag history for per-tag release notes
-
-    - name: Setup xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-
-    - name: Download release archives
-      uses: actions/download-artifact@v4
-      with:
-        pattern: release-*
-        merge-multiple: true
-        path: release-assets
-
-    - name: Generate release notes
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
-      run: |
-        xmake lua bin/generate_release_notes.lua
-        cat .tmp/release-notes.md
-
-    - name: Render fetch-release helper
-      env:
-        LUNET_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
-      run: |
-        sed "s/@RELEASE_TAG@/${LUNET_RELEASE_TAG}/g" bin/lunet_fetch_release.lua > "release-assets/lunet_fetch_release_${LUNET_RELEASE_TAG}.lua"
-        ! grep -q '@RELEASE_TAG@' "release-assets/lunet_fetch_release_${LUNET_RELEASE_TAG}.lua"
-
-    - name: Create or update GitHub release
-      uses: softprops/action-gh-release@v2
-      with:
-        name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}
-        body_path: .tmp/release-notes.md
-        files: |
-          release-assets/lunet-linux-amd64.tar.gz
-          release-assets/lunet-linux-arm64.tar.gz
-          release-assets/lunet-macos.tar.gz
-          release-assets/lunet-windows-amd64.zip
-          release-assets/lunet-linux-amd64-sdk.tar.gz
-          release-assets/lunet-linux-arm64-sdk.tar.gz
-          release-assets/lunet-macos-sdk.tar.gz
-          release-assets/lunet-windows-amd64-sdk.zip
-          release-assets/lunet_fetch_release_${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref_name }}.lua

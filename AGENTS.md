@@ -37,7 +37,7 @@ No instruction conflicts with Andon; if one appears to, Andon wins.
 4.  **SECURE BINDING:** Never bind to `0.0.0.0` or public interfaces. Use Unix sockets (preferred) or `127.0.0.1` (development). Only bypass this rule if the user explicitly requests it via CLI flag `--dangerously-skip-loopback-restriction`.
 5.  **MANDATORY LOCAL CI PARITY BEFORE PUSH:** Before any push, agents MUST run locally all steps from `.github/workflows/build.yml` for their current OS matrix entry (Linux/macOS/Windows), including configure, build, and packaging commands. If any required step cannot be run locally or fails, do not push until fixed or explicitly approved by the user.
     - Minimum local gate for the repo's Rust extensions: `xmake build-paxe` (the PAXE UDP crate in `ext/paxe` — `spec/paxe_spec.lua` goes pending without it, and pending fails the suite) and `xmake build-crypto` (the libsodium-primitives cdylib in `ext/crypto` — `spec/sodium_spec.lua` goes pending without it); plus `xmake lint`, `xmake check`, `xmake check-types`, `xmake test` (or CI-equivalent Lua test step), `xmake preflight-easy-memory`, and `xmake build-release` (which also builds the `lunet-static` and `sdk-api-test` SDK targets).
-    - Note: `xmake test` runs `xmake check-types` first and fails the run on any pending busted test; `LUNET_ALLOW_PENDING=1` is a local-iteration escape hatch only, never CI.
+    - Note: `xmake test` runs `xmake check-types` first and fails the run on any pending busted test; `LUNET_ALLOW_PENDING=1` is a local-iteration escape hatch only, never CI. `xmake check-types` also runs `tl check tooling/lib/*.tl`; build/release tooling changes must keep that Teal gate green.
     - PAXE is a Rust extension, not a C target: the protocol core (the private `paxe-core` repository) is vendored byte-exact from the pinned upstream tag at `ext/paxe/paxe-core` (manifest: `ext/paxe/paxe-core.version`; re-pin with `xmake vendor-paxe`, which needs upstream read access). Builds are fully offline — no cargo git fetch anywhere. There is no `xmake build lunet-paxe` anymore — use `xmake build-paxe` / `xmake test-paxe`.
     - CI installs deps via `contributing/deps/*` for dev/CI parity. The same scripts `make init` uses on developer machines drive the `build`, `embed-scripts`, `easy-memory`, and `lua-qa` jobs.
     - If the change affects examples, packaging, or specialized jobs, run the corresponding local equivalents for the current OS as well.
@@ -68,7 +68,7 @@ is deliberately deferred.
 
 Before creating or announcing a release:
 
-1. **Tag-triggered CI only:** Release tags (`v*`) must go through GitHub Actions builds (Linux/macOS/Windows). Do not handcraft a release from local output.
+1. **Tag-triggered CI only:** Release tags (`v*`) must go through GitHub Actions builds (Linux/macOS/Windows). Do not handcraft a release from local output. The release workflow runs the ASan + easy-memory fuzz job in parallel with the build jobs, and `publish-unix` depends on it; the standalone fuzz workflow is manual-only.
 2. **Assets required:** The release must include all eight archives:
    - `lunet-linux-amd64.tar.gz`
    - `lunet-linux-arm64.tar.gz`
@@ -85,8 +85,10 @@ Before creating or announcing a release:
 
    Assets arrive in two stages: `publish-unix` posts the release first with
    the six unix/macOS archives plus the fetcher (seven assets), and the two
-   Windows zips trail behind via `publish-windows` (`gh release upload
-   --clobber` onto the same release) once the Windows leg finishes.
+   Windows zips trail behind via `publish-windows` once the Windows leg
+   finishes. Each stage verifies the exact local asset set, SHA-256
+   checksums, remote digests/sizes, and the tagged commit identity before
+   publication; Windows assets are never overwritten with `--clobber`.
 3. **Review the shipped documentation:** The archives carry `docs/` (included
    by default, excluded by name via the `DOC_EXCLUDES` list in
    `.github/workflows/build.yml`), so documentation is a release asset, not
@@ -145,12 +147,14 @@ When modifying networking code (sockets, binding, listeners):
 
 ## Scripting Guidelines
 
+**BUILD AND RELEASE TOOLING IS TEAL.** Any Lua build, test, packaging, or release tooling that needs modification must be ported to Teal as part of that change. Use the `@teal-build-tooling` skill: keep executable entry points as thin `.lua` bootstraps, put typed logic under `tooling/lib/*.tl`, load it with `tl.loader()`, install `tl` against the LuaJIT/Lua 5.1 ABI, and enforce it with `tl check`. Do not add new Lua tooling logic.
+
 **AVOID SHELL SCRIPTS FOR NON-TRIVIAL WORK.**
 
-This is a **Lua** project. If a task requires logic, loops, parsing, or file manipulation beyond simple command chaining, **write it in Lua**.
+This is a **Lua** project. If a task requires logic, loops, parsing, or file manipulation beyond simple command chaining, **write it in Teal for build/release tooling and Lua for runtime code**.
 
 *   **Allowed in Shell:** Simple wrappers (e.g., `xmake` targets), environment setup, `curl` tests.
-*   **Must be Lua:** Linting logic, complex build steps, benchmarks, data processing.
+*   **Must be Teal:** Build/release tooling, linting logic, complex build steps, benchmarks, and data processing. Runtime Lua remains Lua.
 *   **Rationale:** Shell scripts (sh/bash) are fragile, platform-dependent, and hard to debug. Lua is robust, portable, and native to this environment.
 
 ## Engineering Internals

@@ -152,7 +152,7 @@ xmake test
 
 This runs three steps in order:
 
-1. **`xmake check-types`** - validates the LuaCATS annotations in `types/` with lua-language-server. Type errors abort the run before any test executes.
+1. **`xmake check-types`** - runs `tl check tooling/lib/*.tl` for typed build/release tooling, then validates the LuaCATS annotations in `types/` with lua-language-server. Type errors abort the run before any test executes.
 2. **`xmake build lunet-httpc`** - builds the outbound HTTP client C module so `spec/httpc_spec.lua` always runs; a platform that cannot build it fails here instead of skipping.
 3. **`busted spec/`** - the Lua suite: `spec/httpc_spec.lua` (tests against the `lunet.httpc` C module) and `spec/lint_spec.lua` (runs `luajit bin/lint_c_safety.lua`).
 
@@ -186,7 +186,7 @@ For local iteration only, set `LUNET_ALLOW_PENDING=1` to bypass the guard - neve
 xmake check-types
 ```
 
-Runs `lua-language-server --check` over `types/` with the project `.luarc.json` and parses the JSON report as the gate (LuaLS 3.15+ exits 0 even when it reports diagnostics). Its meta cache (`--metapath`) is pointed at a writable per-run directory under `.tmp/logs/`; without this LuaLS writes into its own install directory, which is root-owned in CI and silently drops all built-in types (hundreds of bogus `undefined-doc-name` errors).
+Runs `tl check tooling/lib/*.tl` first, then `lua-language-server --check` over `types/` with the project `.luarc.json` and parses the JSON report as the gate (LuaLS 3.15+ exits 0 even when it reports diagnostics). Its meta cache (`--metapath`) is pointed at a writable per-run directory under `.tmp/logs/`; without this LuaLS writes into its own install directory, which is root-owned in CI and silently drops all built-in types (hundreds of bogus `undefined-doc-name` errors).
 
 ### CI
 

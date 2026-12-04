@@ -33,7 +33,7 @@ else
         build-essential git curl ca-certificates libasan8
     # PAXE (ext/paxe) links libsodium STATICALLY and requires the hardware
     # AES-256-GCM path: the distro libsodium-dev is too old on some targets
-    # (notably arm64), so install a source-built one to /tmp/libsodium.
+    # (notably arm64), so install a source-built one to SODIUM_PREFIX.
     bash "$(dirname "$0")/sodium-src.sh"
 fi
 

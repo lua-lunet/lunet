@@ -105,6 +105,13 @@ workspace library 即可获得代码补全和签名提示：
 `README.md` / `README-CN.md` - SDK 布局详见
 [`docs/EMBEDDING-CN.md`](EMBEDDING-CN.md)。
 
+## 发布验证
+
+带标签的发布分两个阶段进行：先发布七个 Unix/macOS 资产，再发布两个 Windows
+资产。每个阶段之前，发布验证器都会检查精确的文件名集合、SHA-256 校验和、
+大小、GitHub 摘要以及标签对应的提交身份。最终门禁要求九个资产全部存在；
+缺失、重复、过期或不匹配的资产都会使发布失败关闭。
+
 ## 扩展加载机制
 
 `lunet-run` 启动时会自动将 `<可执行文件目录>/lunet/?.lua` 加入 `package.path`，

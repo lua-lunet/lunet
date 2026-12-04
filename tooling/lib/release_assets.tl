@@ -245,7 +245,7 @@ end
 
 local function remote_assets(repo: string, tag: string): {string:RemoteAsset}, string
    local command = "gh api " .. quote("repos/" .. repo .. "/releases/tags/" .. tag)
-   local status, release = run_result(command .. " --jq " .. quote("[\\.draft,\\.name,\\.published_at] | @tsv"))
+   local status, release = run_result(command .. " --jq " .. quote("[.draft,.name,.published_at] | @tsv"))
    if status ~= 0 then return {}, release end
    local fields = lines(release)
    if #fields ~= 1 then

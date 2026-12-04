@@ -130,6 +130,7 @@ function M.run(busted: Busted)
                local fakebin = root .. "/fakebin"
                assert(command_ok((os.execute("mkdir -p " .. quote(fakebin)))))
                write_file(root .. "/release.tsv", "false\tv0.20.0\t2026-12-03T00:00:00Z\n")
+               write_file(root .. "/jq-expressions.log", "")
 
                local function asset_rows(manifest_path: string, stage_dir: string): {string}
                   local rows: {string} = {}
@@ -157,7 +158,16 @@ function M.run(busted: Busted)
                   "#!/usr/bin/env bash",
                   "set -euo pipefail",
                   "if [[ \"${FAKE_NOT_FOUND:-0}\" == \"1\" ]]; then echo 'HTTP 404' >&2; exit 22; fi",
-                  "case \"$*\" in",
+                  "args=\"$*\"",
+                  "while (( $# )); do",
+                  "  if [[ \"$1\" == \"--jq\" ]]; then",
+                  "    shift",
+                  "    printf '%s\\n' \"$1\" >> " .. quote(root .. "/jq-expressions.log"),
+                  "    if [[ \"$1\" == *\\\\* ]]; then echo 'invalid jq expression: literal backslash' >&2; exit 2; fi",
+                  "  fi",
+                  "  shift",
+                  "done",
+                  "case \"$args\" in",
                   "  *\".assets[]\"*) cat " .. quote(root .. "/assets.tsv") .. " ;;",
                   "  *) cat " .. quote(root .. "/release.tsv") .. " ;;",
                   "esac",
@@ -199,6 +209,19 @@ function M.run(busted: Busted)
                local status, output = stage_unix(artifacts)
                check.are_not.equal(0, status)
                check.is_true(output:find("zero-length asset", 1, true) ~= nil)
+            end)
+
+            it("passes valid jq expressions to gh", function()
+               local artifacts = fixture()
+               local status, output = stage_unix(artifacts)
+               check.are.equal(0, status, output)
+               local env = fake_gh(root .. "/checksums/SHA256SUMS", "")
+               status, output = verify_remote("remote-unix-post", env,
+                  root .. "/checksums/SHA256SUMS", root .. "/staged", "", "")
+               check.are.equal(0, status, output)
+               local expressions = read_file(root .. "/jq-expressions.log")
+               check.is_true(expressions:find("[.draft,.name,.published_at]", 1, true) ~= nil)
+               check.is_true(expressions:find("\\.", 1, true) == nil)
             end)
 
             it("verifies seven remote assets after stage one", function()

@@ -22,7 +22,7 @@
 // pointer reads below, each re-allowed at its declaration.
 #![deny(unsafe_code)]
 
-use paxe::{codec, dek, keystore, sodium, standard, stats};
+use paxe::{codec, crypto, dek, keystore, standard, stats};
 
 use std::cell::RefCell;
 use std::os::raw::{c_char, c_int};
@@ -211,25 +211,24 @@ pub extern "C" fn lunet_paxe_max_payload_dek() -> u32 {
 // Lifecycle.
 // ---------------------------------------------------------------------------
 
-/// Initialise the module: core-dump suppression, libsodium init, the
+/// Initialise the module: core-dump suppression, crypto init, the
 /// startup ABI size check, and the AES-256-GCM hardware-availability
 /// requirement. Idempotent. Unavailability is an OPERATIONAL failure
 /// (environment property) — never a panic, never a silent fallback to
 /// another cipher.
 ///
 /// The first act disables core dumps for the process
-/// (`RLIMIT_CORE` soft limit 0), before any key material can exist. On
-/// Linux the keystore's mlocked pages were already excluded from cores
-/// via `MADV_DONTDUMP` (verified against a real post-abort core);
-/// on macOS they were NOT — Darwin has no `MADV_DONTDUMP`, `mlock`
-/// excludes nothing, and recovered a full key from dumpable
-/// post-abort memory. `RLIMIT_CORE` 0 is the only mechanism that covers
-/// Darwin and it is uniform across platforms: after it, the kernel
-/// writes no core at all. The suppression is process-wide, which is
-/// sound here because loading PAXE IS the opt-in: a process reaches this
-/// function only through an explicit `require("lunet.paxe")` — exactly
-/// when it starts holding cluster key material — and a host that never
-/// loads PAXE is untouched. DEBUGGING OPT-OUT:
+/// (`RLIMIT_CORE` soft limit 0), before any key material can exist. The
+/// keystore's mlocked pages are NOT core-excluded per allocation (the
+/// crypto core's `mlock` does not set `MADV_DONTDUMP` on Linux), so
+/// `RLIMIT_CORE` 0 is the only mechanism that prevents a crash from
+/// writing key material to disk, and it is uniform across platforms:
+/// after it, the kernel writes no core at all. The suppression is
+/// process-wide, which is sound here because loading PAXE IS the
+/// opt-in: a process reaches this function only through an explicit
+/// `require("lunet.paxe")` — exactly when it starts holding cluster key
+/// material — and a host that never loads PAXE is untouched. DEBUGGING
+/// OPT-OUT:
 /// `LUNET_PAXE_ALLOW_CORE_DUMPS=1` in the environment keeps the inherited
 /// limit (see below). Best-effort like the `atexit` registration: a
 /// failure warns loudly once on stderr instead of failing init.
@@ -237,21 +236,21 @@ pub extern "C" fn lunet_paxe_max_payload_dek() -> u32 {
 #[no_mangle]
 pub extern "C" fn lunet_paxe_init() -> c_int {
     if !core_dumps_allowed_by_env() {
-        if let Err(e) = sodium::disable_core_dumps() {
+        if let Err(e) = crypto::disable_core_dumps() {
             warn_core_disable_failed(&e);
         }
     }
-    if let Err(e) = sodium::init() {
-        return fail(&format!("libsodium initialisation failed: {e}"));
+    if let Err(e) = crypto::init() {
+        return fail(&format!("crypto initialisation failed: {e}"));
     }
-    if let Err(e) = sodium::check_sizes() {
-        return fail(&format!("libsodium ABI check failed: {e}"));
+    if let Err(e) = crypto::check_sizes() {
+        return fail(&format!("crypto ABI check failed: {e}"));
     }
-    if let Err(e) = sodium::require_aes_gcm() {
+    if let Err(e) = crypto::require_aes_gcm() {
         return fail(&format!(
-            "AES-256-GCM hardware path unavailable (libsodium {}); \
+            "AES-256-GCM hardware path unavailable (crypto {}); \
              PAXE cannot operate on this host: {e}",
-            sodium::version_string()
+            crypto::version_string()
         ));
     }
     // Key erasure at process exit is owned by the runtime, not by
@@ -259,7 +258,7 @@ pub extern "C" fn lunet_paxe_init() -> c_int {
     // exactly once; the hook runs shutdown_state() at normal termination
     // (see its contract in sodium.rs — best-effort, never fatal).
     if !EXIT_HOOK_REGISTERED.swap(true, Ordering::SeqCst) {
-        sodium::register_exit_hook(shutdown_at_exit);
+        crypto::register_exit_hook(shutdown_at_exit);
     }
     RC_OK
 }
@@ -413,17 +412,17 @@ pub extern "C" fn lunet_paxe_keystore_set(
         Ok(v) => v,
         Err(m) => return invalid(m),
     };
-    if key.len() != sodium::KEYBYTES {
+    if key.len() != crypto::KEYBYTES {
         return invalid(format!(
             "key must be exactly {} bytes, got {}",
-            sodium::KEYBYTES,
+            crypto::KEYBYTES,
             key.len()
         ));
     }
     // Cannot fail after the length check; mapped anyway, never unwrapped.
-    let material: &[u8; sodium::KEYBYTES] = match key.try_into() {
+    let material: &[u8; crypto::KEYBYTES] = match key.try_into() {
         Ok(a) => a,
-        Err(_) => return invalid(format!("key must be exactly {} bytes", sodium::KEYBYTES)),
+        Err(_) => return invalid(format!("key must be exactly {} bytes", crypto::KEYBYTES)),
     };
     STORE.with(|s| {
         let mut s = match s.try_borrow_mut() {
@@ -657,11 +656,11 @@ pub extern "C" fn lunet_paxe_open(
                 stats::record_rx_ok();
                 RC_OK
             }
-            // Impossible internal result (a libsodium contract violation,
+            // Impossible internal result (a crypto boundary contract violation,
             // not a wire condition): dropped like any other failure but
             // deliberately NOT counted — no honest reason counter fits,
             // and inventing one would falsify the invariant.
-            Err(dek::OpenError::Sodium(_)) => RC_DROP,
+            Err(dek::OpenError::Crypto(_)) => RC_DROP,
             // The typed reason was recorded into the counters at the
             // reject point inside dek/standard; here the frame joins
             // rx_total and the reason dies: no last-error write, one code.
@@ -714,7 +713,7 @@ pub extern "C" fn lunet_paxe_frame_for_us(frame: *const u8, frame_len: usize) ->
             // Unreachable by construction (no export holds the borrow
             // across calls into this one); treated as an impossible
             // internal result and deliberately NOT counted — no honest
-            // reason counter fits (same rule as OpenError::Sodium).
+            // reason counter fits (same rule as OpenError::Crypto).
             Err(_) => return 0,
         };
         let store = match s.as_ref() {
@@ -875,7 +874,7 @@ mod ffi_tests {
     const KEY: [u8; 32] = [0x42; 32];
 
     fn gcm() -> bool {
-        sodium::init().is_ok() && sodium::aes_gcm_available()
+        crypto::init().is_ok() && crypto::aes_gcm_available()
     }
 
     fn last_error_string() -> String {
@@ -893,8 +892,8 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {}",
-            paxe::sodium::version_string(),
+            "init failed (crypto {}): {}",
+            paxe::crypto::version_string(),
             last_error_string()
         );
         assert_eq!(lunet_paxe_set_local_id(NODE_A), RC_OK);
@@ -979,9 +978,9 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {} — see PAXE.md \"Requirements\" \
-             (AES-256-GCM hardware crypto; libsodium >= 1.0.20 on ARM64 Linux)",
-            paxe::sodium::version_string(),
+            "init failed (crypto {}): {} — see PAXE.md \"Requirements\" \
+             (AES-256-GCM hardware crypto on ARM64 Linux)",
+            paxe::crypto::version_string(),
             last_error_string()
         );
         assert_eq!(lunet_paxe_set_local_id(NODE_A), RC_OK);
@@ -1168,8 +1167,8 @@ mod ffi_tests {
         assert_eq!(
             lunet_paxe_init(),
             RC_OK,
-            "init failed (libsodium {}): {}",
-            paxe::sodium::version_string(),
+            "init failed (crypto {}): {}",
+            paxe::crypto::version_string(),
             last_error_string()
         );
         // Seal before set_local_id: operational, clear message.

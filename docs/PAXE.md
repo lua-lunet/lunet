@@ -8,7 +8,7 @@ The **normative wire-format and security contract** is paxe-core's [PAXE.md](htt
 
 ## Overview
 
-- **AES-256-GCM** authenticated encryption for every frame, via libsodium (statically linked into the cdylib)
+- **AES-256-GCM** authenticated encryption for every frame, via RustCrypto aes-gcm (compiled into the cdylib)
 - **One 32-byte pre-shared key per link** (per unordered node pair), injected out of band; no on-wire key negotiation, no SRP, no certificates
 - Keys addressed by **(peer node id, epoch)** - a 5-bit epoch (0–31) riding in the authenticated flags byte makes rotation a procedure, not a flag day
 - **Standard frames only, on send**: `paxe.seal` always produces a standard one-recipient frame, at every payload size - there is no size-based mode selection
@@ -18,20 +18,20 @@ The **normative wire-format and security contract** is paxe-core's [PAXE.md](htt
 
 ## Building
 
-Prerequisites: a Rust toolchain (rustup; the pinned channel in `ext/paxe/rust-toolchain.toml` is installed automatically on first use), a C compiler for libsodium's build glue, and a **static libsodium** (`libsodium.a` / `libsodium.lib`). paxe-core's build script locates the archive via `PAXE_SODIUM_LIB_DIR`, then `pkg-config --libs --static libsodium`, then the vcpkg static-triplet path on Windows; it hard-fails rather than fall back to a shared library. Debian/Ubuntu `libsodium-dev` and Homebrew `libsodium` both ship the archive.
+Prerequisites: a Rust toolchain (rustup; the pinned channel in `ext/paxe/rust-toolchain.toml` is installed automatically on first use). paxe-core is a git dependency pinned to a released tag; it is self-contained Rust — aes-gcm and getrandom, plus direct OS memory-hardening calls — so no system crypto library (libsodium or otherwise) is required at build or run time.
 
 ```bash
 xmake build-paxe     # cargo build --release in ext/paxe
 xmake test-paxe      # the crate's FFI boundary test suite (debug + release)
 ```
 
-The build is fully offline: the protocol core is vendored in-tree (see above), so no git fetch and no credentials are involved. The vendored tree is byte-exact `git archive` output of the pinned upstream tag - `xmake vendor-paxe` re-extracts it, and `xmake vendor-paxe --tag=vX.Y.Z` re-pins to a new upstream release (both need read access to the private upstream repo).
+The build resolves paxe-core from the public upstream repo pinned to a released tag (`ext/paxe/Cargo.toml`), with the exact commit locked in `Cargo.lock`. `xmake vendor-paxe --tag=vX.Y.Z` re-pins to a new upstream release and refreshes the lockfile.
 
 ### Build artifacts
 
 - `ext/paxe/target/release/liblunet_paxe.so` (Linux), `.dylib` (macOS), `lunet_paxe.dll` (Windows)
 - The loader is `ext/paxe/paxe.lua`; `LUNET_PAXE_LIB` overrides the library path it loads
-- Release archives ship both as `lunet/paxe.lua` + the cdylib beside it, self-contained (libsodium is linked statically)
+- Release archives ship both as `lunet/paxe.lua` + the cdylib beside it, self-contained (the Rust crypto core is compiled in)
 - The libsodium primitives (SHA-256, HMAC, randombytes, base64, Argon2id) live in a separate cdylib, `liblunet_crypto`, loaded by `lunet/sodium.lua` - see [`SODIUM.md`](SODIUM.md). PAXE's cdylib exports only its own protocol ABI; the two libraries share no state.
 
 ## Wire format, as seen from lunet
@@ -90,7 +90,7 @@ A rolling restart rotates the whole cluster with no flag day and no dropped traf
 
 ### Key storage
 
-Installed keys live in guarded, `mlock`ed, zeroed-on-drop libsodium allocations owned by the Rust library; key material never crosses the FFI outward. `paxe.init` registers an `atexit` hook that erases the keystore at normal process exit even when a script never calls `paxe.shutdown()`. See [Security Considerations](#security-considerations) for the crash-path platform split.
+Installed keys live in guarded, `mlock`ed, zeroed-on-drop crypto allocations owned by the Rust library; key material never crosses the FFI outward. `paxe.init` registers an `atexit` hook that erases the keystore at normal process exit even when a script never calls `paxe.shutdown()`. See [Security Considerations](#security-considerations) for the crash-path platform split.
 
 ## Limits
 
@@ -154,11 +154,11 @@ Channels 1–99 are reserved for system traffic; application channels start at 1
 ## Security Considerations
 
 1. **Key size and storage**: keys are exactly 32 bytes and long-term shared secrets. Protect them at rest and inject them out of band.
-2. **Nonce handling**: a fresh random 12-byte nonce per AES-GCM invocation (every frame, every fanout envelope), generated via libsodium. For a cluster-wide key, nonce accounting is cluster-wide: the birthday bound applies to the aggregate invocation count, and at ~2^32 invocations the 96-bit collision probability stays below 2^-32 - rotation policy must count the whole cluster, not an individual link.
+2. **Nonce handling**: a fresh random 12-byte nonce per AES-GCM invocation (every frame, every fanout envelope), generated by the crypto core's getrandom. For a cluster-wide key, nonce accounting is cluster-wide: the birthday bound applies to the aggregate invocation count, and at ~2^32 invocations the 96-bit collision probability stays below 2^-32 - rotation policy must count the whole cluster, not an individual link.
 3. **Authentication failure**: always a drop under the failure policy - never an error that explains the failure to a caller or sender (no decryption oracle).
 4. **Header exposure**: the prefix is authenticated, not encrypted. `fromId`, `toId`, `channel`, `length` and the epoch are visible to a passive observer.
-5. **No hardware path, no PAXE**: `paxe.init()` reports AES-256-GCM unavailability as an error rather than falling back to a software implementation. A libsodium build or CPU without the hardware path cannot run this extension - by design. (Platform note: the Debian trixie arm64 distro `libsodium` package is built without the ARM crypto-extension AES path, so `init()` reports unavailable even on capable hardware; the fix is a libsodium built with the ARM CE path - from source or Homebrew - not a lunet change. Linux CI builds libsodium 1.0.22 from source for this reason.)
-6. **Core dumps (platform split)**: installed keys live in guarded, `mlock`ed libsodium allocations. `mlock` keeps the pages out of swap on every platform, but core-dump exclusion differs: on Linux, libsodium's `mlock` sets `MADV_DONTDUMP`; on macOS there is no such exclusion (Darwin has no `MADV_DONTDUMP`). `paxe.init()` therefore disables core dumps for the whole process by default (`setrlimit(RLIMIT_CORE, 0)`, soft limit only; the inherited hard limit is preserved). The rlimit is process-wide, which is sound because loading PAXE is itself the opt-in. **Re-enabling for debugging**: set `LUNET_PAXE_ALLOW_CORE_DUMPS=1` before launch (`ulimit -c unlimited`, `lldb -c /cores/...` work as usual); never set it on a production node - on macOS a crash then writes live key material into the core file. Defence in depth is also available at the OS level (`ulimit -c 0`).
+5. **No hardware path, no PAXE**: `paxe.init()` reports AES-256-GCM unavailability as an error rather than falling back to a software implementation. The hardware path is a CPU-feature gate: x86_64 requires AES-NI (`aes` + `pclmulqdq`); aarch64 requires the ARM AES crypto extension. A CPU without the hardware path cannot run this extension - by design. (This is independent of any system library: the aes-gcm backend is compiled into the cdylib, so distro packaging does not affect availability.)
+6. **Core dumps (platform split)**: installed keys live in guarded, `mlock`ed crypto allocations. `mlock` keeps the pages out of swap on every platform, but there is no per-allocation core-dump exclusion (the crypto core's `mlock` does not set `MADV_DONTDUMP` on Linux). `paxe.init()` therefore disables core dumps for the whole process by default (`setrlimit(RLIMIT_CORE, 0)`, soft limit only; the inherited hard limit is preserved) — the only mechanism that prevents a crash from writing key material to disk, uniform across platforms. The rlimit is process-wide, which is sound because loading PAXE is itself the opt-in. **Re-enabling for debugging**: set `LUNET_PAXE_ALLOW_CORE_DUMPS=1` before launch (`ulimit -c unlimited`, `lldb -c /cores/...` work as usual); never set it on a production node - a crash then writes live key material into the core file. Defence in depth is also available at the OS level (`ulimit -c 0`).
 
 ## Lua API (`lunet.paxe`)
 
@@ -169,7 +169,7 @@ The module is the Rust cdylib `liblunet_paxe` loaded through the LuaJIT FFI by `
 | Function | Returns | Meaning |
 |----------|---------|---------|
 | `paxe.version()` | string | paxe-core crate version (`"0.1.0"`). |
-| `paxe.init()` | `true` \| `nil, message` | Initialise libsodium and require the AES-256-GCM hardware path. Idempotent. Reports `nil, message` when the host cannot provide it - PAXE refuses to operate rather than substitute another cipher. As its first act `init` also disables process core dumps (see [Security Considerations](#security-considerations)). |
+| `paxe.init()` | `true` \| `nil, message` | Initialise the crypto core and require the AES-256-GCM hardware path. Idempotent. Reports `nil, message` when the host cannot provide it - PAXE refuses to operate rather than substitute another cipher. As its first act `init` also disables process core dumps (see [Security Considerations](#security-considerations)). |
 | `paxe.set_local_id(node_id)` | `true` | Configure this node's identity (0–65535) - ONCE. A second call without an intervening `shutdown()` raises: silently re-creating the keystore would erase installed keys. |
 | `paxe.keystore_set(peer, epoch, key)` | `true` \| `nil, message` | Install the 32-byte key shared with `peer` (0–65535) under `epoch` (0–31). Overwriting an occupied slot erases the old key. |
 | `paxe.keystore_retire(peer, epoch)` | `true` \| `false` \| `nil, message` | Erase one `(peer, epoch)` slot. `false` when the slot was already empty (informational, not an error). |
@@ -230,11 +230,11 @@ Keys reach the module as Lua strings, and a Lua string lives inside the Lua VM: 
 - `spec/paxe_spec.lua` - the behavioural suite for the Lua boundary (runs under `xmake test`; pending when the cdylib is not built)
 - `test/smoke_paxe.lua` - standalone smoke (`lunet-run test/smoke_paxe.lua`)
 - `test/run_paxe_udp_e2e.sh` - two-process protected-UDP end-to-end over loopback
-- The wire format itself (known-answer vectors, tamper matrices, both frame geometries) is pinned by paxe-core's own `cargo test` suite, which runs in that repository - lunet vendors the released tag byte-exact, so the format cannot change under a lunet release without a reviewed `xmake vendor-paxe` re-pin commit
+- The wire format itself (known-answer vectors, tamper matrices, both frame geometries) is pinned by paxe-core's own `cargo test` suite, which runs in that repository - lunet depends on the released tag with the commit locked in `Cargo.lock`, so the format cannot change under a lunet release without a reviewed `xmake vendor-paxe` re-pin commit
 
 ## References
 
-- paxe-core (protocol core and normative wire contract): https://github.com/lua-lunet/paxe-core ([PAXE.md](https://github.com/lua-lunet/paxe-core/blob/v0.3.1/PAXE.md))
-- libsodium: https://doc.libsodium.org/
+- paxe-core (protocol core and normative wire contract): https://github.com/lua-lunet/paxe-core ([PAXE.md](https://github.com/lua-lunet/paxe-core/blob/v0.4.0/PAXE.md))
+- RustCrypto aes-gcm: https://crates.io/crates/aes-gcm
 - AES-256-GCM: https://en.wikipedia.org/wiki/Galois/Counter_Mode
 - Lunet architecture: See README.md and AGENTS.md

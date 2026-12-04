@@ -21,25 +21,21 @@ crate-type = ["cdylib"]
 
 # DEPENDENCY POLICY: paxe-core and nothing else. Not libc, not zeroize, not
 # secrecy, not a crypto crate. All cryptography and all secure-memory
-# handling come from libsodium via paxe-core's extern "C" declarations,
-# statically linked by ITS build.rs - which is why this crate no longer has
-# one; cargo propagates the core's link directives to this cdylib's link.
+# handling come from paxe-core's own crypto module (RustCrypto aes-gcm,
+# getrandom, and direct OS mlock/munlock FFI), statically linked into the
+# cdylib; cargo propagates the core's link directives to this crate's link.
 #
-# paxe-core is VENDORED at paxe-core/ (byte-exact from the upstream release
-# tag; see paxe-core.version beside this file for the tag/commit/archive
-# digest). Vendored, not a git dependency: the upstream repository is
-# private, and a git fetch needs credentials that CI runners, the docker
-# gate and arbitrary developer machines do not all have. A path dependency
-# builds everywhere with zero network. Re-vendor on a bump with
-# `xmake vendor-paxe` (needs read access to the upstream repo), which
-# rewrites the tree and the manifest in one reviewable commit.
+# paxe-core is a git dependency pinned to a released tag. The upstream
+# repository is public, so no credentials are needed; the tag is the
+# reviewed release boundary. Cargo.lock pins the exact commit behind the
+# tag. Bump the tag here and run `cargo update -p paxe-core` to re-pin.
 #
 # default-features = false: paxe-core's "ffi" feature exports its own
 # lunet_paxe_* symbols, which would collide with this crate's at link time.
 # This crate IS the lunet-facing ABI (see src/lib.rs for why the ABI is
 # owned here rather than re-exported from the dependency).
 [dependencies]
-paxe = { package = "paxe-core", path = "paxe-core", default-features = false }
+paxe = { package = "paxe-core", git = "https://github.com/lua-lunet/paxe-core", tag = "v0.4.0", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -73,7 +73,7 @@ Lunet 采用**模块化设计**。只构建你需要的：
 - **JSON**（可选 Rust 扩展，Linux/macOS）：
  - `lunet.jsonic` - dkjson 风格的编解码；解码通过 Rust FFI 封装 [jsonic](https://github.com/g1mv/jsonic)（`xmake build-jsonic`）
 - **数据报加密**（可选 Rust 扩展，全平台）：
- - `lunet.paxe` - 通过 Rust FFI 的 AES-256-GCM 数据报加密，静态链接 libsodium（`xmake build-paxe`；参考：[docs/PAXE-CN.md](docs/PAXE-CN.md)）
+ - `lunet.paxe` - 通过 Rust FFI 的 AES-256-GCM 数据报加密，编译进自包含的 Rust 加密核心（`xmake build-paxe`；参考：[docs/PAXE-CN.md](docs/PAXE-CN.md)）
  - **加密 / JWT**（Lua 模块，本身无二进制 - 其加密是经 `lunet.sodium`，由 FFI 调用独立 cdylib `liblunet_crypto` 中的 libsodium 实现）：
  - `lunet.security` - 基于 `lunet.sodium` + `lunet.jsonic` 的 HMAC-SHA-256 签名/验证、base64url 与 JWT HS256（参考：[docs/CRYPTO_SECURITY-CN.md](docs/CRYPTO_SECURITY-CN.md)）
 

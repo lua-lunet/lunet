@@ -304,7 +304,7 @@ Lua 封装层，而不是直接调用 FFI - 二进制格式属于编解码器内
 
 ## lunet.sodium - 加密原语（SHA-256 / HMAC / random / base64 / pwhash）
 
-跨平台（Linux / macOS / Windows）。从独立的 crypto cdylib `liblunet_crypto` 导出的极简 libsodium 原语接口，该库静态链接自己的 libsodium。导出面为七个 `lunet_sodium_*` 原语，外加用于错误消息的 `lunet_crypto_last_error` 与 `lunet_crypto_version`。完整的 ABI 承诺、Lua API 与安全说明见 [`docs/SODIUM-CN.md`](SODIUM-CN.md)。
+跨平台（Linux / macOS / Windows）。从独立的 crypto cdylib `liblunet_crypto` 导出的极简 libsodium 原语接口，该库像其他操作系统库一样链接系统 libsodium。导出面为七个 `lunet_sodium_*` 原语，外加用于错误消息的 `lunet_crypto_last_error` 与 `lunet_crypto_version`。完整的 ABI 承诺、Lua API 与安全说明见 [`docs/SODIUM-CN.md`](SODIUM-CN.md)。
 
 ### FFI 声明
 
@@ -368,7 +368,7 @@ assert(lib.lunet_sodium_sha256("abc", 3, out) == 0)
 
 ### 运行时依赖
 
-发布压缩包**并非**对其依赖完全静态链接（PAXE 除外 - libsodium 是静态链接的）。
+发布压缩包**并非**对其依赖完全静态链接。
 纯二进制消费者需要安装运行时软件包 - 不是 `-dev` 变体。
 
 **Debian/Ubuntu (Linux)**：
@@ -383,8 +383,6 @@ apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 
 apt-get install -y libmariadb3       # lunet.mysql（在 Debian trixie 上提供 libmysqlclient.so）
 apt-get install -y libsqlite3-0      # lunet.sqlite3
 ```
-
-PAXE（`liblunet_paxe`）与 crypto（`liblunet_crypto`）扩展各自静态链接 libsodium，不需要 `libsodium23` 软件包或任何非版本化 `.so` 符号链接。
 
 **macOS**：
 

@@ -1,6 +1,6 @@
 ---@meta
 
----lunet.security  -  a Lua wrapper over libsodium (via liblunet_paxe,
+---lunet.security  -  a Lua wrapper over libsodium (via liblunet_crypto,
 ---through lunet.sodium): SHA-256 and the URLSAFE base64 variants are
 ---libsodium's, reached through the FFI; HMAC-SHA-256 is composed in
 ---Lua on lunet.sodium.sha256 per RFC 2104, and claims JSON goes

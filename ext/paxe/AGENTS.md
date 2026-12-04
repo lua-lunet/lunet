@@ -7,8 +7,9 @@ message exchange defined by that protocol.
 ## Scope rule (hard)
 
 This directory contains **only** the UDP protocol logic: the cdylib build
-(`Cargo.toml`, `src/`, `paxe-core` vendored tree), the Lua loader
-(`paxe.lua`), and the docs that describe the UDP transport.
+(`Cargo.toml`, `src/`), the Lua loader (`paxe.lua`), and the docs that
+describe the UDP transport. paxe-core is a cargo git dependency pinned to
+a released tag, not a vendored tree.
 
 It does NOT own, and must never absorb, the generic libsodium crypto surface
 (SHA-256, HMAC-SHA-256, randombytes, base64, Argon2id password hashing, …).

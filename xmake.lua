@@ -1604,9 +1604,10 @@ task_end()
 -- =============================================================================
 -- Build:   xmake build-crypto
 -- Standalone libsodium-primitives cdylib (ext/crypto): SHA-256, HMAC,
--- randombytes, base64, Argon2id password hashing. Own static libsodium
--- link via its build.rs. Not linked into lunet-run. The toolchain pin
--- lives beside the crate; cargo must run with the crate dir as cwd.
+-- randombytes, base64, Argon2id password hashing. Links the system
+-- libsodium like any other OS library. Not linked into lunet-run. The
+-- toolchain pin lives beside the crate; cargo must run with the crate
+-- dir as cwd.
 task("build-crypto")
     set_menu {
         usage = "xmake build-crypto",
@@ -1638,75 +1639,39 @@ task("test-crypto")
     end)
 task_end()
 
--- Re-vendor the pinned paxe-core release into ext/paxe/paxe-core (the tree
--- is byte-exact `git archive <tag>` output; the manifest beside it records
--- tag, commit and archive digest). Requires read access to the private
--- upstream repository (developer ssh keys). Usage:
---   xmake vendor-paxe                  -- re-extract the manifest's tag
---   xmake vendor-paxe --tag=vX.Y.Z     -- re-pin to a new tag + manifest
+-- Re-pin the paxe-core git dependency in ext/paxe/Cargo.toml to a released
+-- tag and refresh Cargo.lock. paxe-core is public, so this is a plain
+-- cargo git dependency (no vendored tree, no credentials). Usage:
+--   xmake vendor-paxe                  -- re-pin to the current tag (no-op)
+--   xmake vendor-paxe --tag=vX.Y.Z     -- re-pin to a new tag
 task("vendor-paxe")
     set_menu {
         usage = "xmake vendor-paxe [--tag=vX.Y.Z]",
-        description = "Vendor (or re-pin) the paxe-core release into ext/paxe/paxe-core",
+        description = "Re-pin the paxe-core git dependency (ext/paxe/Cargo.toml) to a released tag",
         options = {
-            {nil, "tag", "kv", nil, "Upstream tag to vendor (default: the manifest's)"},
+            {nil, "tag", "kv", nil, "Upstream tag to pin (default: the current one)"},
         }
     }
     on_run(function ()
         import("core.base.option")
-        local repodir = path.join(os.scriptdir(), "ext", "paxe")
-        local manifest = path.join(repodir, "paxe-core.version")
-        local vendordir = path.join(repodir, "paxe-core")
+        local manifest = path.join(os.scriptdir(), "ext", "paxe", "Cargo.toml")
+        local text = assert(io.readfile(manifest), "Cargo.toml not found: " .. manifest)
 
-        local function manifest_tag()
-            local text = io.readfile(manifest)
-            assert(text, "manifest not found: " .. manifest)
-            return assert(text:match("tag:%s*(%S+)"), "no tag in " .. manifest)
-        end
-
-        local tag = option.get("tag") or manifest_tag()
+        local current = assert(text:match('git = "https://github.com/lua-lunet/paxe-core", tag = "([^"]+)"'),
+            "no paxe-core git tag in " .. manifest)
+        local tag = option.get("tag") or current
         assert(tag:match("^v%d+%.%d+%.%d+$"), "tag must look like vX.Y.Z, got: " .. tag)
 
-        -- Fetch exactly the tag into a throwaway clone under .tmp (rule:
-        -- scratch stays repo-local), then archive it out.
-        local stamp = os.date("%Y%m%d_%H%M%S")
-        local workdir = path.join(os.scriptdir(), ".tmp", "vendor-paxe-" .. stamp)
-        os.mkdir(workdir)
-        local clone = path.join(workdir, "clone")
-        local tarball = path.join(workdir, "paxe-core.tar.gz")
-        print("[vendor-paxe] fetching tag " .. tag .. " from upstream ...")
-        os.execv("git", {"clone", "--quiet", "--depth", "1", "--branch", tag,
-            "git@github.com:lua-lunet/paxe-core.git", clone})
-        os.execv("git", {"-C", clone, "archive", "--format=tar.gz",
-            "-o", tarball, tag})
-        local commit = os.iorunv("git", {"-C", clone, "rev-list", "-n", "1", tag}):trim()
-
-        -- Replace the vendored tree (soft-delete the old one under .tmp).
-        if os.isdir(vendordir) then
-            os.mv(vendordir, path.join(workdir, "paxe-core.previous"))
+        if tag ~= current then
+            text = text:gsub('git = "https://github.com/lua-lunet/paxe-core", tag = "[^"]+"',
+                'git = "https://github.com/lua-lunet/paxe-core", tag = "' .. tag .. '"')
+            io.writefile(manifest, text)
+            print(("[vendor-paxe] re-pinned paxe-core %s -> %s"):format(current, tag))
+        else
+            print(("[vendor-paxe] paxe-core already pinned to %s"):format(tag))
         end
-        os.mkdir(vendordir)
-        os.execv("tar", {"-xzf", tarball, "-C", vendordir})
 
-        local sha = os.iorunv("shasum", {"-a", "256", tarball}):trim():match("^(%x+)")
-        io.writefile(manifest, string.format([[
-Vendored paxe-core manifest
-===========================
-
-source-repo:    git@github.com:lua-lunet/paxe-core.git
-tag:            %s
-commit:         %s
-archive-sha256: %s
-vendored-at:    %s
-
-The tree at paxe-core/ is byte-exact `git archive <tag>` output (the digest
-above is the .tar.gz of that archive). Verify or re-vendor with:
-
-    xmake vendor-paxe            -- re-extracts the pinned tag (needs upstream read access)
-    xmake vendor-paxe --tag=vX.Y.Z  -- re-pins to a new tag, updating this manifest
-]], tag, commit, sha, os.date("%Y-%m-%d")))
-        print(("[vendor-paxe] vendored %s (%s) -> %s"):format(tag, commit, vendordir))
-        print("[vendor-paxe] archive sha256: " .. sha)
-        print("[vendor-paxe] scratch left in " .. workdir .. " (inspect, then delete)")
+        os.execv("cargo", {"update", "-p", "paxe-core"}, {curdir = path.join(os.scriptdir(), "ext", "paxe")})
+        print("[vendor-paxe] Cargo.lock refreshed")
     end)
 task_end()

@@ -324,9 +324,9 @@ the caller must free it with `lunet_jsonic_free_bytes`.
 
 Cross-platform (Linux / macOS / Windows). A minimal libsodium primitive
 surface exposed from the standalone crypto cdylib `liblunet_crypto`, which
-statically links its own libsodium. Exported: the seven `lunet_sodium_*`
-primitives plus `lunet_crypto_last_error` (error messages) and
-`lunet_crypto_version`. The full ABI promise, Lua API and security notes
+links the system libsodium like any other OS library. Exported: the seven
+`lunet_sodium_*` primitives plus `lunet_crypto_last_error` (error messages)
+and `lunet_crypto_version`. The full ABI promise, Lua API and security notes
 are in [`docs/SODIUM.md`](SODIUM.md).
 
 ### FFI declarations
@@ -396,9 +396,8 @@ and `conn:rollback()` methods to the native driver connections.
 ### Runtime dependencies
 
 The release archives are **not** statically linked against their
-dependencies (except libsodium, which PAXE links statically). A
-binary-only consumer needs the runtime packages installed - not the
-`-dev` variants.
+dependencies. A binary-only consumer needs the runtime packages installed -
+not the `-dev` variants.
 
 **Debian/Ubuntu (Linux)**:
 
@@ -412,8 +411,6 @@ apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 
 apt-get install -y libmariadb3       # lunet.mysql (provides libmysqlclient.so on Debian trixie)
 apt-get install -y libsqlite3-0      # lunet.sqlite3
 ```
-
-The PAXE (`liblunet_paxe`) and crypto (`liblunet_crypto`) extensions each link libsodium **statically**; no `libsodium23` package or unversioned `.so` symlink is needed.
 
 **macOS**:
 

@@ -108,12 +108,6 @@ jobs:
         with:
           xmake-version: "3.1.2"
 
-      - name: Cache libsodium
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/libsodium
-          key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
       - name: Cache Lua QA rocks
         uses: actions/cache@v4
         with:
@@ -121,9 +115,6 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
 
       - name: Install dependencies
-        env:
-          SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-          SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
         run: bash contributing/deps/debian.sh --ci
 
       - name: Configure (ASan + easy-memory instrumented)
@@ -175,13 +166,6 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
-    - name: Cache libsodium
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/libsodium
-        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
     - name: Cache Lua QA rocks
       if: runner.os == 'Linux'
       uses: actions/cache@v4
@@ -191,9 +175,6 @@ jobs:
 
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
-      env:
-        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -240,71 +221,26 @@ jobs:
         cargo build --release --manifest-path ext/lnt_shared/Cargo.toml
         cargo build --release --manifest-path ext/jsonic/Cargo.toml
 
-    # On Linux, contributing/deps/sodium-src.sh installs a source-built
-    # libsodium (1.0.22) to the runner temp directory so the PAXE cdylib gets
-    # AES-256-GCM on ARM64 (libsodium <1.0.20 lacks ARM Crypto Extensions
-    # support, and 1.0.21 does not compile on aarch64 with GCC). macOS gets
-    # Homebrew 1.0.22; Windows gets vcpkg's. The env var is the priority-1
-    # path in paxe-core's build.rs, which is where the static-libsodium
-    # staging lives; ext/paxe has no build script of its own and inherits
-    # the core's link directives.
-    - name: Set PAXE libsodium path (Linux)
-      if: runner.os == 'Linux'
-      run: echo "PAXE_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
-
-    # ext/crypto links its own STATIC libsodium through its build.rs
-    # (zero crate dependencies): LUNET_CRYPTO_SODIUM_LIB_DIR is the
-    # priority-1 resolution there, ahead of pkg-config. Linux reuses the
-    # source-built 1.0.22 staged by sodium-src.sh; macOS points at the
-    # Homebrew keg (libsodium is keg-only, so its .pc file is off the
-    # default pkg-config path).
-    - name: Set crypto libsodium path (Linux)
-      if: runner.os == 'Linux'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
-
-    - name: Set crypto libsodium path (macOS)
-      if: runner.os == 'macOS'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=$(brew --prefix libsodium)/lib" >> "$GITHUB_ENV"
-
-    - name: Fingerprint static libsodium (Unix)
-      id: sodium-fingerprint
-      shell: bash
-      run: |
-        set -euo pipefail
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          archive="$RUNNER_TEMP/libsodium/lib/libsodium.a"
-          if [[ ! -f "$archive" ]]; then
-            archive="/tmp/libsodium/lib/libsodium.a"
-          fi
-        else
-          archive="$(brew --prefix libsodium)/lib/libsodium.a"
-        fi
-        test -f "$archive"
-        if [[ "$RUNNER_OS" == "macOS" ]]; then
-          hash=$(shasum -a 256 "$archive" | awk '{print $1}')
-        else
-          hash=$(sha256sum "$archive" | awk '{print $1}')
-        fi
-        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+    # ext/crypto links the system libsodium like any other OS library
+    # (pkg-config on Unix, the vcpkg tree on Windows) - no version pins,
+    # no source builds, no fingerprint ceremony.
 
     - name: Cache PAXE target (Unix)
       uses: actions/cache@v4
       with:
         path: ext/paxe/target
-        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml') }}
 
-    # PAXE (ext/paxe): the C ABI cdylib. The protocol core is vendored
-    # byte-exact from the upstream release tag at ext/paxe/paxe-core
-    # (see ext/paxe/paxe-core.version), so the Rust build needs no network
-    # and no credentials at all. ext/paxe/rust-toolchain.toml pins the
+    # PAXE (ext/paxe): the C ABI cdylib. The protocol core is a cargo git
+    # dependency pinned to a released tag (ext/paxe/Cargo.toml), with the
+    # commit locked in ext/paxe/Cargo.lock; the public upstream repo is a
+    # git fetch on first build. ext/paxe/rust-toolchain.toml pins the
     # toolchain and rustup auto-installs the pinned version on first use;
     # cargo must run with ext/paxe as the working directory, because rustup
     # resolves rust-toolchain.toml from the cwd, not from --manifest-path.
     - name: Build PAXE Rust crate
       working-directory: ext/paxe
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
+      run: cargo build --release --locked
 
     # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
     # confirm the artefact under the expected per-platform name rather than
@@ -326,7 +262,7 @@ jobs:
       env:
         CARGO_NET_OFFLINE: "true"
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -336,9 +272,9 @@ jobs:
 
     # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
     # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Same fully-offline story as paxe; zero crate dependencies. The
-    # crate-local rust-toolchain.toml pins the toolchain, with ext/crypto
-    # as the working directory so rustup resolves it.
+    # Fully offline with zero crate dependencies; the crate-local
+    # rust-toolchain.toml pins the toolchain, with ext/crypto as the
+    # working directory so rustup resolves it.
     - name: Build crypto Rust crate
       working-directory: ext/crypto
       env:
@@ -385,12 +321,13 @@ jobs:
         cp ext/lnt_shared/target/release/liblnt_shared.so "$DIST_DIR/lunet/"
         cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
         cp ext/jsonic/target/release/liblunet_jsonic.so "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.so "$DIST_DIR/lunet/"
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader.
         cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
         cp ext/crypto/target/release/liblunet_crypto.so "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
@@ -439,12 +376,13 @@ jobs:
         cp ext/lnt_shared/target/release/liblnt_shared.dylib "$DIST_DIR/lunet/"
         cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
         cp ext/jsonic/target/release/liblunet_jsonic.dylib "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.dylib "$DIST_DIR/lunet/"
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader.
         cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
         cp ext/crypto/target/release/liblunet_crypto.dylib "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
@@ -663,33 +601,21 @@ jobs:
         done
         echo "lnt_shared/jsonic cdylibs OK: $LNT $JSN"
 
-    - name: Fingerprint static libsodium (Windows)
-      id: sodium-fingerprint
-      shell: bash
-      run: |
-        set -euo pipefail
-        archive="$GITHUB_WORKSPACE/vcpkg/installed/x64-windows/lib/libsodium.lib"
-        test -f "$archive"
-        hash=$(sha256sum "$archive" | awk '{print $1}')
-        echo "hash=$hash" >> "$GITHUB_OUTPUT"
-
     - name: Cache PAXE target (Windows)
       uses: actions/cache@v4
       with:
         path: ext/paxe/target
-        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml') }}
 
     # PAXE (ext/paxe): the C ABI cdylib, built on every platform. The
-    # protocol core is vendored byte-exact from the upstream release tag at
-    # ext/paxe/paxe-core (see ext/paxe/paxe-core.version), so the Rust build
-    # needs no network and no credentials at all. There is no dedicated
-    # toolchain setup step on Windows: ext/paxe/rust-toolchain.toml pins the
+    # protocol core is a cargo git dependency pinned to a released tag
+    # (ext/paxe/Cargo.toml), with the commit locked in ext/paxe/Cargo.lock;
+    # the public upstream repo is a git fetch on first build. There is no
+    # dedicated toolchain setup step on Windows: ext/paxe/rust-toolchain.toml pins the
     # toolchain and rustup auto-installs the pinned version on first use.
     - name: Build PAXE Rust crate
       working-directory: ext/paxe
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
+      run: cargo build --release --locked
 
     # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
     # confirm the artefact under the expected per-platform name rather than
@@ -711,7 +637,7 @@ jobs:
       env:
         CARGO_NET_OFFLINE: "true"
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -722,7 +648,7 @@ jobs:
     # CRYPTO (ext/crypto): built and tested on every platform, Windows
     # included — the three-platform claim is tested here, not asserted.
     # The crate-local rust-toolchain.toml pins the toolchain; libsodium is
-    # linked statically by build.rs from the vcpkg tree.
+    # linked from the vcpkg tree like any other OS library.
     - name: Build crypto Rust crate (Windows)
       working-directory: ext/crypto
       shell: pwsh
@@ -768,12 +694,13 @@ jobs:
         # dkjson encoder it wraps.
         Copy-Item ext\jsonic\jsonic.lua, ext\jsonic\dkjson-encode-v2.10.lua (Join-Path $dist "lunet")
         Copy-Item ext\jsonic\target\release\lunet_jsonic.dll (Join-Path $dist "lunet")
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
         Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader.
         Copy-Item ext\crypto\sodium.lua (Join-Path $dist "lunet")
         Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the

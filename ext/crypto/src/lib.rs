@@ -1,7 +1,7 @@
 //! lunet.crypto — the libsodium primitive surface for lunet.
 //!
-//! A standalone cdylib (liblunet_crypto): links its own STATIC libsodium
-//! via build.rs and exports the lunet_sodium_* ABI. Independent of every
+//! A standalone cdylib (liblunet_crypto): links the system libsodium like
+//! any other OS library and exports the lunet_sodium_* ABI. Independent of every
 //! other extension; nothing here touches any other module's state.
 //!
 //! SECURITY BOUNDARY, stated plainly (docs/SODIUM.md says the same):

@@ -2,7 +2,7 @@
 
 `lunet.sodium` 是一个**极简的 libsodium 原语接口**：一次性 SHA-256、一次性 HMAC-SHA-256（即 JWT HS256 原语）、`randombytes`、libsodium 自带的 base64，以及 Argon2id 密码哈希/验证。只有这几个函数，没有更多。
 
-它是一个独立的 cdylib（`liblunet_crypto`），静态链接 libsodium 并只暴露其中窄窄的一片：在此之前，每个使用者要么自带 FFI 样板代码，要么往同一进程加载第二个 libsodium（macOS 上 Homebrew，Linux 上发行版软件包），并收获 `dlsym(RTLD_DEFAULT)` 的歧义。`lunet.sodium` 通过一个显式句柄触达一个库的表面。
+它是一个独立的 cdylib（`liblunet_crypto`），像其他操作系统库一样链接系统 libsodium，并只暴露其中窄窄的一片：在此之前，每个使用者要么自带 FFI 样板代码，要么往同一进程加载第二个 libsodium（macOS 上 Homebrew，Linux 上发行版软件包），并收获 `dlsym(RTLD_DEFAULT)` 的歧义。`lunet.sodium` 通过一个显式句柄触达一个库的表面。
 
 本模块通过 LuaJIT FFI 从 **dylib 句柄**（对 cdylib 路径执行 `ffi.load`）加载，绝不经过 `ffi.C` / `RTLD_DEFAULT` - 因此同一进程里用户自行加载的 libsodium 永远无法截获这个查找。它与 `lunet.paxe`、`lunet.jsonic` 使用同一套加载模型，并且同样是纯可选的：没有任何东西被链接进 `lunet-run`。
 

@@ -9,8 +9,8 @@ authors = []
 name = "lunet_crypto"
 crate-type = ["cdylib"]
 
-# Zero dependencies: libsodium is linked by build.rs (static archive),
-# reached through extern "C" declarations in src/lib.rs.
+# Zero crate dependencies: libsodium is linked from the system like any
+# other OS library, reached through extern "C" declarations in src/lib.rs.
 
 [profile.release]
 opt-level = 3

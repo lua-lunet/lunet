@@ -67,9 +67,9 @@ describe("PAXE Module #native", function()
   end
 
   -- init() reports nil, message on hosts without the AES-256-GCM
-  -- hardware path (an environment property  -  e.g. the documented
-  -- Debian trixie arm64 distro-libsodium case), not a defect: a clean
-  -- pending, same gate as test/smoke_paxe.lua's clean skip.
+  -- hardware path (an environment property - a CPU-feature gate), not
+  -- a defect: a clean pending, same gate as test/smoke_paxe.lua's
+  -- clean skip.
   local init_ok, init_err = paxe.init()
   if not init_ok then
     pending("lunet.paxe: AES-256-GCM unavailable on this host: " .. tostring(init_err),

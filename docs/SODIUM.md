@@ -2,7 +2,7 @@
 
 `lunet.sodium` is a **minimal libsodium primitive surface**: one-shot SHA-256, one-shot HMAC-SHA-256 (the JWT HS256 primitive), `randombytes`, base64 encode/decode (the encoding every JWT-shaped consumer needs), and Argon2id password hashing/verification. Seven functions, nothing more.
 
-It exists as a standalone cdylib (`liblunet_crypto`) that links libsodium statically and exposes a narrow slice of it: before this module every consumer shipped its own FFI boilerplate or loaded a second libsodium (Homebrew on macOS, a distro package on Linux) into the same process, with `dlsym(RTLD_DEFAULT)` ambiguity as the reward. `lunet.sodium` reaches one library's surface through one explicit handle.
+It exists as a standalone cdylib (`liblunet_crypto`) that links the system libsodium like any other OS library and exposes a narrow slice of it: before this module every consumer shipped its own FFI boilerplate or loaded a second libsodium (Homebrew on macOS, a distro package on Linux) into the same process, with `dlsym(RTLD_DEFAULT)` ambiguity as the reward. `lunet.sodium` reaches one library's surface through one explicit handle.
 
 The module is loaded through the LuaJIT FFI from the **dylib handle** (`ffi.load` of the cdylib path), never through `ffi.C` / `RTLD_DEFAULT` - so a user-owned libsodium loaded into the same process can never capture the lookup. It is the same loading model as `lunet.paxe` and `lunet.jsonic`, and like them it is pure opt-in: nothing is linked into `lunet-run`.
 

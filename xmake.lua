@@ -1088,9 +1088,11 @@ task("check-types")
         local teal_files = os.files(path.join(os.projectdir(), "tooling", "lib", "*.tl"))
         assert(#teal_files > 0, "no Teal tooling files found under tooling/lib")
         local rock_show = os.iorunv("luarocks", {"--lua-version=5.1", "show", "tl"})
-        local tl_bin = rock_show:match("tl%s+%(([^)]+)%)") or "tl"
-        local tl_status = os.execv(tl_bin, {"check", table.unpack(teal_files)}, {try = true})
-        assert(tl_status == 0, "tl check failed for tooling/lib/*.tl")
+        local commands = rock_show:match("Commands:(.-)\nModules:") or rock_show:match("Commands:(.*)$")
+        local tl_bin = commands and commands:match("tl%s+%(([^)]+)%)")
+        assert(tl_bin, "tl is not installed for the LuaJIT 5.1 ABI")
+        local tl_output = os.iorunv(tl_bin, {"check", table.unpack(teal_files)})
+        if tl_output and #tl_output > 0 then print(tl_output) end
         local luals = "lua-language-server"
         local ok = os.execv(luals, {"--version"}, {try = true})
         assert(ok == 0, "lua-language-server not found on PATH. Install via contributing/deps/ (macOS: brew install lua-language-server, Debian: contributing/deps/debian.sh)")

@@ -549,11 +549,15 @@ jobs:
     - name: Verify release SHA
       run: test "$(git rev-parse HEAD)" = "${{ needs.prepare-release.outputs.sha }}"
 
+    - name: Prepare vcpkg binary cache
+      shell: pwsh
+      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
     - name: Restore vcpkg binary cache
       id: vcpkg-cache
       uses: actions/cache/restore@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
           windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
@@ -574,13 +578,15 @@ jobs:
     - name: Install Dependencies (Windows)
       id: vcpkg-deps
       shell: pwsh
+      env:
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
       run: pwsh contributing/deps/windows.ps1
 
     - name: Save vcpkg binary cache
       if: always() && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure (Windows)

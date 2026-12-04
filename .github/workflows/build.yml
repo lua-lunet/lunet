@@ -162,12 +162,17 @@ jobs:
       with:
         ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
+    - name: Prepare vcpkg binary cache
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
     - name: Restore vcpkg binary cache
       if: runner.os == 'Windows'
       id: vcpkg-cache
       uses: actions/cache/restore@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
           windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
@@ -230,13 +235,14 @@ jobs:
       shell: pwsh
       env:
         VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
       run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
 
     - name: Save vcpkg binary cache
       if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure (Unix)
@@ -1219,12 +1225,17 @@ jobs:
       with:
         ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
+    - name: Prepare vcpkg binary cache
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
     - name: Restore vcpkg binary cache
       if: runner.os == 'Windows'
       id: vcpkg-cache
       uses: actions/cache/restore@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
         restore-keys: |
           windows-x64-vcpkg-bin-66c0373dc7fca549e5803087b9487edfe3aca0a1-x64-windows-
@@ -1287,13 +1298,14 @@ jobs:
       shell: pwsh
       env:
         VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
       run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
 
     - name: Save vcpkg binary cache
       if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
-        path: .tmp/vcpkg-binary-cache
+        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
         key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
     - name: Configure EasyMem + ASAN (Unix)

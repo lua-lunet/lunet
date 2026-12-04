@@ -33,6 +33,12 @@ On Windows, download and unzip [`lunet-windows-amd64.zip`](https://github.com/lu
 | Override editor type hints | [Type overrides](TYPE_OVERRIDES.md) |
 | Add project badges | [Badges](BADGES.md) |
 
+## Documentation formats
+
+- [Print view](print.html)
+- [Whole book as plain text](plain.txt)
+- [LLM discovery manifest](llms.txt)
+
 ## Project
 
 - [Source repository](https://github.com/lua-lunet/lunet)

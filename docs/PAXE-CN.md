@@ -96,6 +96,13 @@ Prefix(9) ‖ EnvelopeNonce(12) ‖ EncryptedDEK(32) ‖ EnvelopeTag(16) ‖ Bod
 
 最大 UDP 数据报为 65507 字节。最大明文载荷由每帧开销决定：
 
+$$
+\begin{aligned}
+L_{\text{standard}} &= 65507 - (9 + 12 + 16) \\
+&= 65470
+\end{aligned}
+$$
+
 | 模式 | 开销 | 最大载荷 | 可用途径 |
 |------|----------|-----------------|---------------|
 | 标准 | 37 | **65470** | `paxe.seal` |

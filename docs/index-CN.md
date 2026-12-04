@@ -33,6 +33,12 @@ Windows 用户请改为下载并解压 [`lunet-windows-amd64.zip`](https://githu
 | 覆盖编辑器类型提示 | [类型提示覆盖](TYPE_OVERRIDES-CN.md) |
 | 添加项目徽章 | [徽章](BADGES-CN.md) |
 
+## 文档格式
+
+- [打印视图](print.html)
+- [整本书的纯文本版](plain.txt)
+- [LLM 发现清单](llms.txt)
+
 ## 项目
 
 - [源码仓库](https://github.com/lua-lunet/lunet)

@@ -134,6 +134,7 @@ binary - `xmake build <target>` is only needed when you build from source.
 | 08 | [`examples/08_http.lua`](examples/08_http.lua) | HTTP server + router (`lunet.http`, `lunet.http_router`) with middleware and opt-in CORS; `lnt_shared` counters as a contrived kv store - GET reads, POST increments, PATCH adjusts | `xmake build-release` + `xmake build-lnt-shared` | `"$LUNET_BIN" examples/08_http.lua` |
 | 09 | [`examples/09_jsonic_demo.lua`](examples/09_jsonic_demo.lua) | dkjson-style JSON encode/decode via Rust FFI | `xmake build-jsonic` | `"$LUNET_BIN" examples/09_jsonic_demo.lua` |
 | 10 | [`examples/mcp_openalex_sse/`](examples/mcp_openalex_sse/) | **Canonical tiny MCP server**: Streamable HTTP transport + OpenAlex API via `lunet.httpc`, no DB, loopback only, legacy-free | `xmake build lunet-httpc` + `OPEN_ALEX_API_KEY` in `.env` | `"$LUNET_BIN" examples/mcp_openalex_sse/main.lua` |
+| 11 | [`examples/11_security.lua`](examples/11_security.lua) | JWT auth in the RealWorld style: two static users, Argon2id password hashing and JWT HS256 via `lunet.security`, login + `/me` routes, loopback only | `xmake build-release` + `xmake build-crypto` | `"$LUNET_BIN" examples/11_security.lua` |
 
 See [`examples/README.md`](examples/README.md) - which
 signposts the complete RealWorld "Conduit" implementation at

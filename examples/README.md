@@ -86,5 +86,6 @@ self-contained demonstration of one surface of the runtime:
 | `08_http.lua` | The `lunet.http` + `http_router` + `lnt_shared` wiring in one runnable file |
 | `09_jsonic_demo.lua` | The jsonic extension: Rust-backed JSON decode behind a dkjson-style API |
 | `10_db_prepared.lua` | SQLite prepared statements |
+| `11_security.lua` | A stripped-down RealWorld-style auth service: two static users, Argon2id hashing + JWT HS256 via `lunet.security`, login and `/me` routes, loopback only |
 | `mcp_openalex_sse/` | The minimal legacy-free Streamable HTTP MCP demo (see above) |
 | `sdk_embed/` | Embedding the lunet runtime in a C host program with embedded scripts |

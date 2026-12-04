@@ -4,6 +4,7 @@ local examples = {
   "examples/03_db_sqlite3.lua",
   "examples/04_db_mysql.lua",
   "examples/05_db_postgres.lua",
+  "examples/11_security.lua",
   "examples/mcp_openalex_sse/main.lua",
   "examples/mcp_openalex_sse/mcp.lua",
   "examples/mcp_openalex_sse/openalex.lua",

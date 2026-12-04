@@ -88,7 +88,7 @@ jobs:
           docs_only=true
           for file in "${files[@]}"; do
             case "$file" in
-              docs/*|*.md|book.toml|.github/workflows/pages.yml|bin/check_docs_links.lua) ;;
+              docs/*|*.md|book.toml|.github/workflows/pages.yml|tooling/lib/check_docs_links.tl|tooling/lib/docs_artifacts.tl|tooling/lib/mdbook_mathblock.tl|tooling/lib/docs_tooling_spec.tl|bin/check_docs_links.lua|bin/docs_artifacts.lua|bin/mdbook_mathblock.lua|spec/docs_tooling_spec.lua) ;;
               *) docs_only=false; break ;;
             esac
           done

@@ -78,7 +78,7 @@ cl /nologo /std:c11 /I include /I generated `
   /I "$env:VCPKG_ROOT\installed\x64-windows\include" `
   examples\sdk_embed\main.c lib\lunet-static.lib /link `
   /LIBPATH:"$env:VCPKG_ROOT\installed\x64-windows\lib" `
-  lua51.lib uv.lib libz.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib `
+  lua51.lib uv.lib libz.lib Synchronization.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib `
   advapi32.lib user32.lib shell32.lib ole32.lib dbghelp.lib /OUT:my-lunet-app.exe
 .\my-lunet-app.exe
 ```

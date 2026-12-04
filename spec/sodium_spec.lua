@@ -1,7 +1,7 @@
 -- Behavioural suite for the lunet.sodium extension: the Lua boundary of
--- the three lunet_sodium_* shims in the PAXE cdylib  -  argument
+-- the lunet_sodium_* shims in the crypto cdylib (liblunet_crypto)  -  argument
 -- validation, error conventions, and known-answer vectors. The crate
--- internals are pinned by ext/paxe's own Rust suite (which drives the
+-- internals are pinned by ext/crypto's own Rust suite (which drives the
 -- same exports at the C level); what ONLY this suite can pin is what a
 -- script author observes through require("lunet.sodium").
 --

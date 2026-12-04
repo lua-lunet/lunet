@@ -410,6 +410,7 @@ apt-get install -y libcurl4          # lunet.httpc
 apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 apt-get install -y libmariadb3       # lunet.mysql (provides libmysqlclient.so on Debian trixie)
 apt-get install -y libsqlite3-0      # lunet.sqlite3
+apt-get install -y libsodium23       # lunet.sodium
 ```
 
 **macOS**:
@@ -422,6 +423,7 @@ brew install luajit libuv
 brew install libpq          # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 brew install mysql-client   # lunet.mysql
 # sqlite3 uses the system lib - no extra package needed
+brew install libsodium      # lunet.sodium
 ```
 
 No unversioned-symlink gotcha on macOS; Homebrew already provides the
@@ -430,4 +432,5 @@ correct `*.dylib` names.
 **Windows**: No additional system packages are needed for the core
 runtime. Database drivers (`postgres.dll`, `mysql.dll`, `sqlite3core.dll`)
 link against their respective client libraries, which must be installed
-separately and present on `PATH` if you `require()` them.
+separately and present on `PATH` if you `require()` them. `lunet.sodium`
+likewise needs `sodium.dll` (libsodium) on `PATH`.

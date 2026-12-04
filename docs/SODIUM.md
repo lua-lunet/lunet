@@ -22,13 +22,31 @@ Why these: SHA-256 and HMAC-SHA-256 cover checksums and JWT HS256 - the most com
 
 ## Requirements and loading
 
-Requires the crypto cdylib: `xmake build-crypto` from a source checkout, or `lunet/liblunet_crypto.*` from a binary release archive (the loader `lunet/sodium.lua` sits beside it and finds it relative to its own directory). No configuration and no state: the module initialises its own libsodium instance (idempotent) and shares nothing with any other extension.
+Requires the crypto cdylib: `xmake build-crypto` from a source checkout, or `lunet/liblunet_crypto.*` from a binary release archive (the loader `lunet/sodium.lua` sits beside it and finds it relative to its own directory). The cdylib links the **system libsodium** exactly like the database drivers link libcurl/libpq/mysqlclient: discovered with pkg-config on Unix (Homebrew keg prefixes included) and the vcpkg tree on Windows, with no version pin and no static-archive requirement. A host without libsodium dev headers can opt out with `xmake f --lunet_ext_crypto=n`, which skips the build and its specs; with the option on, a missing library fails the build loudly rather than silently skipping.
+
+### Dependencies
+
+Build-time (dev headers), per platform — same packages the C drivers need for their libraries:
+
+- Debian/Ubuntu: `apt-get install libsodium-dev`
+- macOS: `brew install libsodium` (pkg-config finds it; a keg-only install's pkgconfig dir belongs on `PKG_CONFIG_PATH`, and the xmake `keg_options` wiring handles it automatically)
+- Windows: `vcpkg install libsodium:x64-windows` (the crate's build script links from the vcpkg tree; `VCPKG_ROOT` must point at it)
+
+Runtime (binary-only consumers) — the cdylib imports the shared library, so:
+
+- Debian/Ubuntu: `apt-get install libsodium23`
+- macOS: `brew install libsodium`
+- Windows: `sodium.dll` must be present on `PATH` (it ships with vcpkg's dynamic triplet and with msys2/distro installs)
+
+This is the ordinary OS-library treatment: no vendored source, no version floor, no static-archive ceremony. Security patching is the platform's job — update the libsodium package and rebuild (`xmake build-crypto`); a newer libsodium stays ABI-compatible with the narrow `lunet_sodium_*` surface, whose constants are read from the linked library at call time.
+
+No configuration and no state: the module initialises its own libsodium instance (idempotent) and shares nothing with any other extension.
 
 | Environment variable | Effect |
 |----------------------|--------|
 | `LUNET_CRYPTO_LIB` | Override the cdylib path this loader binds |
 
-Unlike PAXE there is **no AES-256-GCM hardware requirement** - these are portable software primitives available on every platform, including Windows (where `lunet.lnt_shared` / `lunet.jsonic` are not shipped).
+Unlike PAXE there is **no AES-256-GCM hardware requirement** - these are portable software primitives available on every platform, Windows included.
 
 ## Lua API (`lunet.sodium`)
 

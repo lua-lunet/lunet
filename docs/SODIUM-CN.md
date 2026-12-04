@@ -22,13 +22,31 @@
 
 ## 依赖与加载
 
-需要 crypto cdylib：源码检出后执行 `xmake build-crypto`，或使用二进制发布包中的 `lunet/liblunet_crypto.*`（加载器 `lunet/sodium.lua` 与其同目录，并按自身相对路径找到它）。无需任何配置：模块自行初始化自己的 libsodium 实例（幂等），不与任何其他扩展共享状态。
+需要 crypto cdylib：源码检出后执行 `xmake build-crypto`，或使用二进制发布包中的 `lunet/liblunet_crypto.*`（加载器 `lunet/sodium.lua` 与其同目录，并按自身相对路径找到它）。cdylib 链接**系统 libsodium**，方式与数据库驱动链接 libcurl/libpq/mysqlclient 完全相同：Unix 上用 pkg-config 发现（含 Homebrew keg 前缀），Windows 上用 vcpkg 树，无版本下限，也无静态库仪式。没有 libsodium 开发头文件的主机可执行 `xmake f --lunet_ext_crypto=n` 跳过构建及其测试；选项开启时若库缺失，构建会大声失败，而不是静默跳过。
+
+### 依赖
+
+构建期（开发头文件），按平台 — 与 C 驱动所需各库相同的包：
+
+- Debian/Ubuntu：`apt-get install libsodium-dev`
+- macOS：`brew install libsodium`（pkg-config 可直接找到；keg-only 安装的 pkgconfig 目录需加入 `PKG_CONFIG_PATH`，xmake 的 `keg_options` 逻辑会自动处理）
+- Windows：`vcpkg install libsodium:x64-windows`（crate 的 build 脚本从 vcpkg 树链接；`VCPKG_ROOT` 必须指向它）
+
+运行期（仅二进制消费者）— cdylib 导入共享库，因此：
+
+- Debian/Ubuntu：`apt-get install libsodium23`
+- macOS：`brew install libsodium`
+- Windows：`sodium.dll` 必须在 `PATH` 上（随 vcpkg 动态 triplet 及 msys2/发行版安装提供）
+
+这是普通的 OS 库处理方式：无内嵌源码、无版本下限、无静态库仪式。安全补丁是平台的职责 — 更新 libsodium 包并重新构建（`xmake build-crypto`）；新版本 libsodium 与窄 `lunet_sodium_*` 接口保持 ABI 兼容，相关常量在调用时从所链接的库中读取。
+
+无需任何配置：模块自行初始化自己的 libsodium 实例（幂等），不与任何其他扩展共享状态。
 
 | 环境变量 | 作用 |
 |----------|------|
 | `LUNET_CRYPTO_LIB` | 覆盖本加载器绑定的 cdylib 路径 |
 
-与 PAXE 不同，这里**没有 AES-256-GCM 硬件要求** - 这些是可移植的软件原语，在所有平台上可用，包括 Windows（`lunet.lnt_shared` / `lunet.jsonic` 不随 Windows 包发布）。
+与 PAXE 不同，这里**没有 AES-256-GCM 硬件要求** - 这些是可移植的软件原语，在所有平台上可用，包括 Windows。
 
 ## Lua API（`lunet.sodium`）
 

@@ -382,6 +382,7 @@ apt-get install -y libcurl4          # lunet.httpc
 apt-get install -y libpq5            # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 apt-get install -y libmariadb3       # lunet.mysql（在 Debian trixie 上提供 libmysqlclient.so）
 apt-get install -y libsqlite3-0      # lunet.sqlite3
+apt-get install -y libsodium23       # lunet.sodium
 ```
 
 **macOS**：
@@ -394,6 +395,7 @@ brew install luajit libuv
 brew install libpq          # lunet.postgres (requires libpq CLIENT >= 17; server can be pg16+)
 brew install mysql-client   # lunet.mysql
 # sqlite3 使用系统库 - 无需额外安装
+brew install libsodium      # lunet.sodium
 ```
 
 macOS 上不存在非版本化符号链接问题；Homebrew 已提供正确的 `*.dylib` 名称。
@@ -401,4 +403,5 @@ macOS 上不存在非版本化符号链接问题；Homebrew 已提供正确的 `
 **Windows**：核心运行时无需额外的系统软件包。
 数据库驱动（`postgres.dll`、`mysql.dll`、`sqlite3core.dll`）
 链接各自的客户端库，如果你 `require()` 它们，则需要单独安装
-并确保在 `PATH` 中可用。
+并确保在 `PATH` 中可用。`lunet.sodium` 同样需要 `sodium.dll`
+（libsodium）位于 `PATH`。

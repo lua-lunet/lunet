@@ -317,9 +317,52 @@ jobs:
         cargo test --manifest-path ext/lnt_shared/Cargo.toml
         cargo test --manifest-path ext/jsonic/Cargo.toml
 
-    # ext/crypto links the system libsodium like any other OS library
-    # (pkg-config on Unix, the vcpkg tree on Windows) - no version pins,
-    # no source builds, no fingerprint ceremony.
+    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib,
+    # built on every platform. libsodium is consumed exactly like the C
+    # drivers' OS libraries: pkg-config on Unix (Homebrew keg prefixes
+    # included), the vcpkg tree on Windows, via the crate's build.rs. No
+    # version pins, no source builds, no static-archive ceremony.
+    - name: Cache crypto artifacts
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG"
+
+    - name: Build crypto Rust crate
+      working-directory: ext/crypto
+      run: cargo build --release --offline --locked
+
+    # The crate's FFI known-answer tests: stop the job on a wrong
+    # primitive before a bad cdylib is packaged. On Windows the test
+    # binary loads sodium.dll, so the vcpkg bin dir goes on PATH.
+    - name: Test crypto Rust crate
+      working-directory: ext/crypto
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          export PATH="$VCPKG_ROOT/installed/${VCPKG_DEFAULT_TRIPLET:-x64-windows}/bin:$PATH"
+        fi
+        cargo test --offline --locked
+
+    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
+    # prefix on Windows).
+    - name: Verify crypto cdylib artefact
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${{ runner.os }}" in
+          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
+          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
+          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
+        esac
+        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
+        echo "crypto cdylib OK: $ART"
 
     - name: Cache PAXE target
       uses: actions/cache@v4
@@ -390,18 +433,19 @@ jobs:
 
     # Run the busted suite in CI — it previously ran nowhere, which is why
     # spec rot stayed invisible for months. `xmake test` = check-types ->
-    # build the C drivers -> build the Rust cdylibs (build-paxe) ->
-    # busted, and fails on ANY pending test unless LUNET_ALLOW_PENDING=1
-    # (local escape hatch only). The toolchain, libcurl dev headers and a
-    # LuaJIT/5.1-tree busted are already installed in this job by
-    # contributing/deps/debian.sh --ci (which execs qa-luarocks.sh). One
-    # OS job proves the gate; macOS/Windows coverage is a follow-up.
+    # build the C drivers -> build the Rust cdylibs (build-paxe,
+    # build-crypto) -> busted, and fails on ANY pending test unless
+    # LUNET_ALLOW_PENDING=1 (local escape hatch only). The toolchain,
+    # libcurl dev headers and a LuaJIT/5.1-tree busted are already installed
+    # in this job by contributing/deps/debian.sh --ci (which execs
+    # qa-luarocks.sh). One OS job proves the gate; macOS/Windows coverage
+    # is a follow-up.
     #
-    # The gate hard-builds the Rust cdylibs itself (paxe, lnt_shared,
-    # jsonic on Unix), so this step does not depend on the Rust steps above
-    # for the suite to pass (cargo rebuilds are no-ops there); those steps
-    # still run first on every leg because the release archives package the
-    # cdylibs.
+    # The gate hard-builds the Rust cdylibs itself (paxe, crypto,
+    # lnt_shared, jsonic on Unix), so this step does not depend on the
+    # Rust steps above for the suite to pass (cargo rebuilds are no-ops
+    # there); those steps still run first on every leg because the release
+    # archives package the cdylibs.
     - name: Lua test suite
       if: matrix.os == 'ubuntu-latest'
       run: xmake test
@@ -496,7 +540,7 @@ jobs:
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.so "$DIST_DIR/lunet/"
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader (links the system libsodium like any other OS library).
         cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
         cp ext/crypto/target/release/liblunet_crypto.so "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
@@ -551,7 +595,7 @@ jobs:
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.dylib "$DIST_DIR/lunet/"
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader (links the system libsodium like any other OS library).
         cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
         cp ext/crypto/target/release/liblunet_crypto.dylib "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
@@ -640,7 +684,7 @@ jobs:
         Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
         Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
         # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
+        # Lua loader (links the system libsodium like any other OS library).
         Copy-Item ext\crypto\sodium.lua (Join-Path $dist "lunet")
         Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
@@ -754,6 +798,9 @@ jobs:
         $ErrorActionPreference = "Stop"
         $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
         Expand-Archive -Path lunet-windows-amd64.zip -DestinationPath $verify -Force
+        # lunet_crypto.dll imports sodium.dll (vcpkg libsodium); the
+        # archive does not bundle it, so the vcpkg bin dir goes on PATH.
+        $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
         # Archive-membership guard: everything the other platforms ship.
         $required = @(
           "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",

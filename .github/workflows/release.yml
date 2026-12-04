@@ -221,9 +221,45 @@ jobs:
         cargo build --release --manifest-path ext/lnt_shared/Cargo.toml
         cargo build --release --manifest-path ext/jsonic/Cargo.toml
 
-    # ext/crypto links the system libsodium like any other OS library
-    # (pkg-config on Unix, the vcpkg tree on Windows) - no version pins,
-    # no source builds, no fingerprint ceremony.
+    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib,
+    # built on every platform. libsodium is consumed exactly like the C
+    # drivers' OS libraries: pkg-config on Unix (Homebrew keg prefixes
+    # included), the vcpkg tree on Windows, via the crate's build.rs. No
+    # version pins, no source builds, no static-archive ceremony.
+    - name: Cache crypto artifacts (Unix)
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG"
+
+    - name: Build crypto Rust crate
+      working-directory: ext/crypto
+      run: cargo build --release --offline --locked
+
+    # The crate's FFI known-answer tests: stop the job on a wrong
+    # primitive before a bad cdylib is packaged.
+    - name: Test crypto Rust crate
+      working-directory: ext/crypto
+      run: cargo test --offline --locked
+
+    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
+    # prefix on Windows).
+    - name: Verify crypto cdylib artefact
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${{ runner.os }}" in
+          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
+          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
+          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
+        esac
+        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
+        echo "crypto cdylib OK: $ART"
 
     - name: Cache PAXE target (Unix)
       uses: actions/cache@v4
@@ -539,6 +575,46 @@ jobs:
         cargo test --manifest-path ext/lnt_shared/Cargo.toml
         cargo test --manifest-path ext/jsonic/Cargo.toml
 
+    # CRYPTO (ext/crypto): built and tested on every platform, Windows
+    # included. libsodium is consumed exactly like the C drivers' OS
+    # libraries: the vcpkg tree, via the crate's build.rs. No version
+    # pins, no source builds, no static-archive ceremony. The test binary
+    # loads sodium.dll, so the vcpkg bin dir goes on PATH.
+    - name: Cache crypto artifacts (Windows)
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG"
+
+    - name: Build crypto Rust crate (Windows)
+      working-directory: ext/crypto
+      shell: pwsh
+      run: cargo build --release --offline --locked
+
+    - name: Test crypto Rust crate (Windows)
+      working-directory: ext/crypto
+      shell: pwsh
+      run: |
+        $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
+        cargo test --offline --locked
+
+    - name: Verify crypto cdylib artefact
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${{ runner.os }}" in
+          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
+          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
+          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
+        esac
+        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
+        echo "crypto cdylib OK: $ART"
+
     # Same per-platform cdylib naming rule as paxe/crypto (.dll, no "lib"
     # prefix on Windows).
     - name: Verify lnt_shared/jsonic cdylib artefacts
@@ -665,6 +741,9 @@ jobs:
         $ErrorActionPreference = "Stop"
         $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
         Expand-Archive -Path lunet-windows-amd64.zip -DestinationPath $verify -Force
+        # lunet_crypto.dll imports sodium.dll (vcpkg libsodium); the
+        # archive does not bundle it, so the vcpkg bin dir goes on PATH.
+        $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
         # Archive-membership guard: everything the other platforms ship.
         $required = @(
           "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",

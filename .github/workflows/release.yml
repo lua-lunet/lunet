@@ -257,52 +257,6 @@ jobs:
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
 
-    - name: Cache crypto artifacts (Unix)
-      uses: Swatinem/rust-cache@v2
-      env:
-        CARGO_NET_OFFLINE: "true"
-      with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
-        workspaces: ext/crypto -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
-
-    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
-    # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Fully offline with zero crate dependencies; the crate-local
-    # rust-toolchain.toml pins the toolchain, with ext/crypto as the
-    # working directory so rustup resolves it.
-    - name: Build crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
-
-    # The crate's FFI known-answer tests: stop the job on a wrong
-    # primitive before a bad cdylib is packaged.
-    - name: Test crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo test --offline --locked
-
-    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
-    # prefix on Windows).
-    - name: Verify crypto cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
-          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
-          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "crypto cdylib OK: $ART"
-
     - name: Package release archive (Linux)
       if: matrix.platform == 'linux'
       run: |
@@ -631,49 +585,6 @@ jobs:
         esac
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
-
-    - name: Cache crypto artifacts (Windows)
-      uses: Swatinem/rust-cache@v2
-      env:
-        CARGO_NET_OFFLINE: "true"
-      with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
-        workspaces: ext/crypto -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
-
-    # CRYPTO (ext/crypto): built and tested on every platform, Windows
-    # included — the three-platform claim is tested here, not asserted.
-    # The crate-local rust-toolchain.toml pins the toolchain; libsodium is
-    # linked from the vcpkg tree like any other OS library.
-    - name: Build crypto Rust crate (Windows)
-      working-directory: ext/crypto
-      shell: pwsh
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
-
-    - name: Test crypto Rust crate (Windows)
-      working-directory: ext/crypto
-      shell: pwsh
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo test --offline --locked
-
-    - name: Verify crypto cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
-          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
-          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "crypto cdylib OK: $ART"
 
     - name: Package release archive (Windows)
       shell: pwsh

@@ -206,12 +206,6 @@ option("lunet_ext_paxe")
     set_showmenu(true)
     set_description("Build the paxe Rust cdylib and run its specs. Disable on machines without cargo.")
 option_end()
-option("lunet_ext_crypto")
-    set_default(true)
-    set_values("y", "n")
-    set_showmenu(true)
-    set_description("Build the crypto Rust cdylib and run its specs. Disable on machines without cargo.")
-option_end()
 option("lunet_ext_lnt_shared")
     set_default(true)
     set_values("y", "n")
@@ -951,7 +945,6 @@ task("test")
             mysql = _ext_enabled("lunet_ext_mysql"),
             postgres = _ext_enabled("lunet_ext_postgres"),
             paxe = _ext_enabled("lunet_ext_paxe"),
-            crypto = _ext_enabled("lunet_ext_crypto"),
             lnt_shared = _ext_enabled("lunet_ext_lnt_shared"),
             jsonic = _ext_enabled("lunet_ext_jsonic"),
         }
@@ -962,13 +955,11 @@ task("test")
         if LUNET_EXT.sqlite3 then os.exec("xmake build lunet-sqlite3") end
         if LUNET_EXT.mysql then os.exec("xmake build lunet-mysql") end
         if LUNET_EXT.postgres then os.exec("xmake build lunet-postgres") end
-        -- The Rust cdylibs (paxe, crypto) are built by their own tasks so
-        -- their specs can never silently pend: sodium/security/http-probe
-        -- go pending when liblunet_crypto is absent, paxe when
-        -- liblunet_paxe is. A machine without cargo surfaces red here,
-        -- not a pending suite.
+        -- The Rust cdylibs (paxe) are built by their own tasks so
+        -- their specs can never silently pend: paxe goes pending when
+        -- liblunet_paxe is absent. A machine without cargo surfaces red
+        -- here, not a pending suite.
         if LUNET_EXT.paxe then os.exec("xmake build-paxe") end
-        if LUNET_EXT.crypto then os.exec("xmake build-crypto") end
         -- lnt_shared and jsonic are the same story on Unix (POSIX-only and
         -- no .dll suffix handling yet respectively — see the CI workflow),
         -- so their specs pend the same way when the cdylibs are absent.
@@ -1038,7 +1029,6 @@ task("test")
         if not LUNET_EXT.mysql then skip_specs["mysql_spec.lua"] = true end
         if not LUNET_EXT.postgres then skip_specs["postgres_spec.lua"] = true end
         if not LUNET_EXT.paxe then skip_specs["paxe_spec.lua"] = true; skip_specs["sodium_spec.lua"] = true end
-        if not LUNET_EXT.crypto then skip_specs["http_probe_spec.lua"] = true; skip_specs["security_spec.lua"] = true; skip_specs["sodium_spec.lua"] = true end
         if not LUNET_EXT.jsonic then skip_specs["http_spec.lua"] = true; skip_specs["jsonic_boot_spec.lua"] = true; skip_specs["jsonic_spec.lua"] = true; skip_specs["security_spec.lua"] = true end
         if not LUNET_EXT.lnt_shared then skip_specs["lnt_shared_spec.lua"] = true end
         local spec_files = {}
@@ -1598,44 +1588,6 @@ task("test-paxe")
         print("[paxe] cargo test --release ...")
         os.execv("cargo", {"test", "--release"}, {curdir = crate_dir})
         print("[paxe] tests passed (debug + release)")
-    end)
-task_end()
-
--- =============================================================================
--- Build:   xmake build-crypto
--- Standalone libsodium-primitives cdylib (ext/crypto): SHA-256, HMAC,
--- randombytes, base64, Argon2id password hashing. Links the system
--- libsodium like any other OS library. Not linked into lunet-run. The
--- toolchain pin lives beside the crate; cargo must run with the crate
--- dir as cwd.
-task("build-crypto")
-    set_menu {
-        usage = "xmake build-crypto",
-        description = "Build the crypto libsodium-primitives cdylib (ext/crypto)"
-    }
-    on_run(function()
-        local crate_dir = path.join(os.scriptdir(), "ext", "crypto")
-        print("[crypto] cargo build --release ...")
-        os.execv("cargo", {"build", "--release"}, {curdir = crate_dir})
-        print("[crypto] built: " .. path.join(crate_dir, "target", "release"))
-    end)
-task_end()
-
-task("test-crypto")
-    set_menu {
-        usage = "xmake test-crypto",
-        description = "Run the crypto crate's Rust tests (ext/crypto), debug and release profiles"
-    }
-    on_run(function()
-        local crate_dir = path.join(os.scriptdir(), "ext", "crypto")
-        -- Both profiles run: panic = "abort" changes the release profile, so
-        -- debug-passing tests are not proof the release profile passes.
-        -- os.execv raises on non-zero exit, failing the task on any test failure.
-        print("[crypto] cargo test ...")
-        os.execv("cargo", {"test"}, {curdir = crate_dir})
-        print("[crypto] cargo test --release ...")
-        os.execv("cargo", {"test", "--release"}, {curdir = crate_dir})
-        print("[crypto] tests passed (debug + release)")
     end)
 task_end()
 

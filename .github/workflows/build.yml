@@ -372,52 +372,6 @@ jobs:
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
 
-    - name: Cache crypto artifacts
-      uses: Swatinem/rust-cache@v2
-      env:
-        CARGO_NET_OFFLINE: "true"
-      with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
-        workspaces: ext/crypto -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
-
-    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
-    # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Fully offline with zero crate dependencies; the
-    # crate-local rust-toolchain.toml pins the toolchain, with ext/crypto
-    # as the working directory so rustup resolves it.
-    - name: Build crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
-
-    # The crate's FFI known-answer tests, mirroring the paxe step above:
-    # stop the job on a wrong primitive before a bad cdylib is packaged.
-    - name: Test crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo test --offline --locked
-
-    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
-    # prefix on Windows).
-    - name: Verify crypto cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
-          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
-          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "crypto cdylib OK: $ART"
-
     # Same per-platform cdylib naming rule as paxe/crypto (.dll, no "lib"
     # prefix on Windows).
     - name: Verify lnt_shared/jsonic cdylib artefacts
@@ -436,19 +390,18 @@ jobs:
 
     # Run the busted suite in CI — it previously ran nowhere, which is why
     # spec rot stayed invisible for months. `xmake test` = check-types ->
-    # build the C drivers -> build the Rust cdylibs (build-paxe,
-    # build-crypto) -> busted, and fails on ANY pending test unless
-    # LUNET_ALLOW_PENDING=1 (local escape hatch only). The toolchain,
-    # libcurl dev headers and a LuaJIT/5.1-tree busted are already installed
-    # in this job by contributing/deps/debian.sh --ci (which execs
-    # qa-luarocks.sh). One OS job proves the gate; macOS/Windows coverage
-    # is a follow-up.
+    # build the C drivers -> build the Rust cdylibs (build-paxe) ->
+    # busted, and fails on ANY pending test unless LUNET_ALLOW_PENDING=1
+    # (local escape hatch only). The toolchain, libcurl dev headers and a
+    # LuaJIT/5.1-tree busted are already installed in this job by
+    # contributing/deps/debian.sh --ci (which execs qa-luarocks.sh). One
+    # OS job proves the gate; macOS/Windows coverage is a follow-up.
     #
-    # The gate hard-builds the four Rust cdylibs itself (paxe, crypto,
-    # lnt_shared, jsonic on Unix), so this step does not depend on the
-    # Rust steps above for the suite to pass (cargo rebuilds are no-ops
-    # there); those steps still run first on every leg because the
-    # release archives package the cdylibs.
+    # The gate hard-builds the Rust cdylibs itself (paxe, lnt_shared,
+    # jsonic on Unix), so this step does not depend on the Rust steps above
+    # for the suite to pass (cargo rebuilds are no-ops there); those steps
+    # still run first on every leg because the release archives package the
+    # cdylibs.
     - name: Lua test suite
       if: matrix.os == 'ubuntu-latest'
       run: xmake test

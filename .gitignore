@@ -15,7 +15,7 @@ ext/paxe/target/
 .DS_Store
 # Alternate xmake build dirs (build/ and build_* covered above)
 build-*/
-# Generated mdBook output
+# Generated mdBook output and LLM/SEO artifacts
 _book/
 # SDK example outputs: generated blob dir and self-contained app binaries
 /generated/

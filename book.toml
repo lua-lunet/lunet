@@ -9,11 +9,16 @@ src = "docs"
 build-dir = "_book"
 create-missing = false
 
+[preprocessor.mathblock]
+command = "bin/mdbook_mathblock.lua"
+renderers = ["html"]
+
 [output.html]
 default-theme = "ayu"
 preferred-dark-theme = "ayu"
 git-repository-url = "https://github.com/lua-lunet/lunet"
 edit-url-template = "https://github.com/lua-lunet/lunet/edit/main/{path}"
+additional-js = ["docs/tex-mj3.js"]
 
 [output.html.search]
 enable = true

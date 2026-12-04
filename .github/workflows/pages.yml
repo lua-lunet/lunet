@@ -7,14 +7,30 @@ on:
       - 'docs/**'
       - 'book.toml'
       - '.github/workflows/pages.yml'
+      - 'tooling/bootstrap.lua'
+      - 'tooling/lib/check_docs_links.tl'
+      - 'tooling/lib/docs_artifacts.tl'
+      - 'tooling/lib/mdbook_mathblock.tl'
+      - 'tooling/lib/docs_tooling_spec.tl'
       - 'bin/check_docs_links.lua'
+      - 'bin/docs_artifacts.lua'
+      - 'bin/mdbook_mathblock.lua'
+      - 'spec/docs_tooling_spec.lua'
   pull_request:
     branches: [main]
     paths:
       - 'docs/**'
       - 'book.toml'
       - '.github/workflows/pages.yml'
+      - 'tooling/bootstrap.lua'
+      - 'tooling/lib/check_docs_links.tl'
+      - 'tooling/lib/docs_artifacts.tl'
+      - 'tooling/lib/mdbook_mathblock.tl'
+      - 'tooling/lib/docs_tooling_spec.tl'
       - 'bin/check_docs_links.lua'
+      - 'bin/docs_artifacts.lua'
+      - 'bin/mdbook_mathblock.lua'
+      - 'spec/docs_tooling_spec.lua'
 
 permissions:
   contents: read
@@ -41,16 +57,18 @@ jobs:
         if: steps.cache-mdbook.outputs.cache-hit != 'true'
         run: timeout 900 cargo install mdbook --version 0.5.4 --locked
 
-      - name: Install LuaJIT for documentation checks
+      - name: Install LuaJIT and Teal for documentation tooling
         run: |
           timeout 180 sudo apt-get update -qq
-          timeout 180 sudo apt-get install -y -qq luajit
+          timeout 180 sudo apt-get install -y -qq luajit luarocks
+          timeout 180 luarocks --lua-version=5.1 install --local tl 0.24.8-1
+          echo "$HOME/.luarocks/bin" >> "$GITHUB_PATH"
 
       - name: Build the book
         run: mdbook build
 
-      - name: Make 404 assets subpath-safe
-        run: sed -i 's|<base href="/">|<base href="https://lua-lunet.github.io/lunet/">|' _book/404.html
+      - name: Generate LLM and crawler artifacts
+        run: luajit bin/docs_artifacts.lua _book .
 
       - name: Check internal links and generated assets
         run: luajit bin/check_docs_links.lua _book .

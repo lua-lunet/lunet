@@ -96,6 +96,13 @@ Installed keys live in guarded, `mlock`ed, zeroed-on-drop libsodium allocations 
 
 The largest possible UDP datagram is 65507 bytes. Maximum plaintext payload follows from the per-frame overhead:
 
+$$
+\begin{aligned}
+L_{\text{standard}} &= 65507 - (9 + 12 + 16) \\
+&= 65470
+\end{aligned}
+$$
+
 | Mode | Overhead | Maximum payload | Reachable via |
 |------|----------|-----------------|---------------|
 | Standard | 37 | **65470** | `paxe.seal` |

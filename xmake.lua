@@ -399,7 +399,7 @@ target("lunet")
         add_cflags("/TC")
         add_defines("LUNET_BUILDING_DLL")
         -- libuv on Windows pulls in a number of Win32/COM/security APIs.
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
     end
     
     -- Enable tracing if requested
@@ -536,7 +536,7 @@ target("lunet-bin")
     -- Windows: system libs
     if is_plat("windows") then
         add_cflags("/TC")
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
     end
     
     -- Enable tracing if requested
@@ -567,7 +567,7 @@ target("lunet-static")
     end
     if is_plat("windows") then
         add_cflags("/TC")
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
     end
     if has_config("lunet_trace") then
         add_defines("LUNET_TRACE")
@@ -596,7 +596,7 @@ target("sdk-api-test")
     end
     if is_plat("windows") then
         add_cflags("/TC")
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
     end
 target_end()
 
@@ -648,7 +648,7 @@ target("lunet-sqlite3")
     if is_plat("windows") then
         add_cflags("/TC")
         add_defines("LUNET_BUILDING_DLL")
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp")
     end
     if has_config("lunet_trace") then
         add_defines("LUNET_TRACE")
@@ -695,7 +695,7 @@ target("lunet-mysql")
         add_defines("LUNET_BUILDING_DLL")
         -- crypt32/secur32 are required by libcrypto (OpenSSL) which is pulled in
         -- by the MySQL client library on Windows (CAPI/WinCert store backends).
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32")
         -- vcpkg libmysql installs mysql.h under include/mysql/, not include/.
         on_load(function (target)
             local vcpkg_root = os.getenv("VCPKG_ROOT")
@@ -753,7 +753,7 @@ target("lunet-postgres")
         add_cflags("/TC")
         add_defines("LUNET_BUILDING_DLL")
         -- libpq (SSPI/LDAP) and OpenSSL (CAPI/winstore) need these system libs on Windows.
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32", "wldap32")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32", "wldap32")
     end
     if has_config("lunet_trace") then
         add_defines("LUNET_TRACE")
@@ -804,7 +804,7 @@ target("lunet-httpc")
     if is_plat("windows") then
         add_cflags("/TC")
         add_defines("LUNET_BUILDING_DLL")
-        add_syslinks("ws2_32", "iphlpapi", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32")
+        add_syslinks("ws2_32", "iphlpapi", "Synchronization", "userenv", "psapi", "advapi32", "user32", "shell32", "ole32", "dbghelp", "crypt32", "secur32", "bcrypt")
     end
     if has_config("lunet_trace") then
         add_defines("LUNET_TRACE")

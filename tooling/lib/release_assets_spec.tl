@@ -16,6 +16,11 @@ local record Busted
    assert: Check
 end
 
+local record ArtifactFixture
+   dir: string
+   names: {string}
+end
+
 local record M
    run: function(Busted)
 end
@@ -87,20 +92,18 @@ function M.run(busted: Busted)
                assert(command_ok((os.execute(copy))))
                assert(command_ok((os.execute("cp tooling/bootstrap.lua " .. quote(root .. "/tooling")))))
                assert(command_ok((os.execute("cp tooling/lib/release_assets.tl " .. quote(root .. "/tooling/lib")))))
-               local artifacts: {{string}} = {
-                  { "release-linux-amd64", "lunet-linux-amd64.tar.gz" },
-                  { "release-linux-arm64", "lunet-linux-arm64.tar.gz" },
-                  { "release-macos", "lunet-macos.tar.gz" },
-                  { "release-sdk-linux-amd64", "lunet-linux-amd64-sdk.tar.gz" },
-                  { "release-sdk-linux-arm64", "lunet-linux-arm64-sdk.tar.gz" },
-                  { "release-sdk-macos", "lunet-macos-sdk.tar.gz" },
-                  { "release-windows", "lunet-windows-amd64.zip" },
-                  { "release-sdk-windows", "lunet-windows-amd64-sdk.zip" },
+               local artifacts: {ArtifactFixture} = {
+                  { dir = "release-linux-amd64", names = { "lunet-linux-amd64.tar.gz", "lunet-linux-amd64-sdk.tar.gz" } },
+                  { dir = "release-linux-arm64", names = { "lunet-linux-arm64.tar.gz", "lunet-linux-arm64-sdk.tar.gz" } },
+                  { dir = "release-macos", names = { "lunet-macos.tar.gz", "lunet-macos-sdk.tar.gz" } },
+                  { dir = "release-windows", names = { "lunet-windows-amd64.zip", "lunet-windows-amd64-sdk.zip" } },
                }
                for _, artifact in ipairs(artifacts) do
-                  local dir = root .. "/artifacts/" .. artifact[1]
+                  local dir = root .. "/artifacts/" .. artifact.dir
                   assert(command_ok((os.execute("mkdir -p " .. quote(dir)))))
-                  write_file(dir .. "/" .. artifact[2], artifact[2] .. "\n")
+                  for _, name in ipairs(artifact.names) do
+                     write_file(dir .. "/" .. name, name .. "\n")
+                  end
                end
                return root .. "/artifacts"
             end
@@ -200,7 +203,7 @@ function M.run(busted: Busted)
                write_file(artifacts .. "/release-linux-amd64/extra.bin", "extra\n")
                local status, output = stage_unix(artifacts)
                check.are_not.equal(0, status)
-               check.is_true(output:find("exactly one entry", 1, true) ~= nil)
+               check.is_true(output:find("exactly 2 entries", 1, true) ~= nil)
             end)
 
             it("rejects a zero-length artifact", function()

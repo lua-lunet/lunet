@@ -7,6 +7,8 @@ on:
       - 'docs/**'
       - 'book.toml'
       - '.github/workflows/pages.yml'
+      - 'contributing/deps/release-tools.sh'
+      - 'contributing/deps/qa-rocks.lock'
       - 'tooling/bootstrap.lua'
       - 'tooling/lib/check_docs_links.tl'
       - 'tooling/lib/docs_artifacts.tl'
@@ -22,6 +24,8 @@ on:
       - 'docs/**'
       - 'book.toml'
       - '.github/workflows/pages.yml'
+      - 'contributing/deps/release-tools.sh'
+      - 'contributing/deps/qa-rocks.lock'
       - 'tooling/bootstrap.lua'
       - 'tooling/lib/check_docs_links.tl'
       - 'tooling/lib/docs_artifacts.tl'
@@ -45,34 +49,55 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Cache mdBook
-        id: cache-mdbook
-        uses: actions/cache@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Record platform image identity
+        id: platform
+        run: python3 tooling/ci/workflow.py platform-id
+      - name: Restore mdBook
+        id: mdbook-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cargo/bin/mdbook
-          key: mdbook-${{ runner.os }}-${{ runner.arch }}-0.5.4
-
+          key: mdbook-${{ runner.os }}-${{ runner.arch }}-0.5.4-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            mdbook-${{ runner.os }}-${{ runner.arch }}-0.5.4-
       - name: Install mdBook
-        if: steps.cache-mdbook.outputs.cache-hit != 'true'
+        if: steps.mdbook-cache.outputs.cache-hit != 'true'
         run: timeout 900 cargo install mdbook --version 0.5.4 --locked
-
-      - name: Install LuaJIT and Teal for documentation tooling
-        run: |
-          timeout 180 sudo apt-get update -qq
-          timeout 180 sudo apt-get install -y -qq luajit luarocks
-          timeout 180 luarocks --lua-version=5.1 install --local tl 0.24.8-1
-          echo "$HOME/.luarocks/bin" >> "$GITHUB_PATH"
-
+      - name: Restore release tooling
+        id: release-tools-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/release-tools
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-
+      - name: Install release tooling
+        if: steps.release-tools-cache.outputs.cache-hit != 'true'
+        run: bash contributing/deps/release-tools.sh install .tmp/release-tools
+      - name: Activate release tooling
+        run: bash contributing/deps/release-tools.sh activate .tmp/release-tools
       - name: Build the book
         run: mdbook build
-
       - name: Generate LLM and crawler artifacts
         run: luajit bin/docs_artifacts.lua _book .
-
       - name: Check internal links and generated assets
         run: luajit bin/check_docs_links.lua _book .
-
+      - name: Save mdBook
+        if: github.event_name == 'push' && steps.mdbook-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/mdbook
+          key: ${{ steps.mdbook-cache.outputs.cache-primary-key }}
+      - name: Save release tooling
+        if: github.event_name == 'push' && steps.release-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/release-tools
+          key: ${{ steps.release-tools-cache.outputs.cache-primary-key }}
       - name: Upload Pages artifact
         if: github.event_name == 'push'
         uses: actions/upload-pages-artifact@v4

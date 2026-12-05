@@ -34,7 +34,10 @@ tar -xzf lunet-macos.tar.gz
 ./lunet-run path/to/app.lua
 ```
 
-(On Windows, download and unzip `lunet-windows-amd64.zip`.) The runtime
+(On Windows, download and unzip `lunet-windows-amd64.zip`.) The Windows
+archive carries the vcpkg and MSVC runtime DLLs needed by its shipped
+executable and extensions; run it from the extracted directory without the
+build machine's vcpkg `bin` directory on `PATH`. On Linux/macOS, the runtime
 packages your OS already ships satisfy the shared-library references - on
 Debian/Ubuntu: `libluajit-5.1-2 libuv1 zlib1g`, plus one package per
 extension you actually `require()` (for example `libsqlite3-0` for the

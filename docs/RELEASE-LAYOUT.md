@@ -429,8 +429,8 @@ brew install libsodium      # lunet.security
 No unversioned-symlink gotcha on macOS; Homebrew already provides the
 correct `*.dylib` names.
 
-**Windows**: No additional system packages are needed for the core
-runtime. Database drivers (`postgres.dll`, `mysql.dll`, `sqlite3core.dll`)
-link against their respective client libraries, which must be installed
-separately and present on `PATH` if you `require()` them. `lunet.security`
-likewise needs `sodium.dll` (libsodium) on `PATH`.
+**Windows**: The release archive includes the vcpkg client libraries,
+`sodium.dll`, and the MSVC runtime DLLs required by the shipped executable
+and extensions. Extract it as a directory and run `lunet-run.exe` from there;
+no build-machine vcpkg path or separate database/crypto DLL installation is
+needed. Source builds still require the corresponding vcpkg runtime tree.

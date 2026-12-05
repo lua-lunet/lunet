@@ -173,7 +173,7 @@ HMAC 密钥以普通 Lua 字符串数据跨越 FFI - 不受保护。本接口用
 
 ## 安全补丁
 
-`liblunet_crypto` 在每个平台上都链接系统的**共享** libsodium（Linux/macOS 上的 so/dylib，Windows 上 sodium.dll 的导入库）——绝不静态拷贝，与 C 驱动扩展完全一致。因此发行版/Homebrew/vcpkg 的 libsodium 安全更新会在操作系统层面直接作用于已部署的 lunet 二进制，无需重新构建。消费者必须安装运行时软件包（而非 `-dev` 变体）：Debian/Ubuntu 的 `libsodium23`、macOS 的 `brew install libsodium`、Windows 上将 `sodium.dll` 置于 `PATH`。构建要求所链接的 libsodium 提供 Argon2id（>= 1.0.15）；KAT 套件（`spec/security_spec.lua`）在每次运行中钉死 `$argon2id$` 哈希前缀。
+`liblunet_crypto` 在每个平台上都链接系统的**共享** libsodium（Linux/macOS 上的 so/dylib，Windows 上 sodium.dll 的导入库）——绝不静态拷贝，与 C 驱动扩展完全一致。Windows 发布压缩包会把 sodium.dll 及其传递运行时依赖放在 `lunet-run` 旁边，因此不需要把构建机的 vcpkg `bin` 目录放入 `PATH`；源码构建仍需匹配的运行时包。在 Linux/macOS 上，消费者必须安装运行时软件包（而非 `-dev` 变体）：Debian/Ubuntu 的 `libsodium23`、macOS 的 `brew install libsodium`。构建要求所链接的 libsodium 提供 Argon2id (>= 1.0.15)；KAT 套件（`spec/security_spec.lua`）在每次运行中钉死 `$argon2id$` 哈希前缀。
 
 ## 测试
 

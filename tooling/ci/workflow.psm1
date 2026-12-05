@@ -174,6 +174,11 @@ function Set-WorkflowReleaseConfiguration {
     "$env:GITHUB_WORKSPACE/vcpkg/installed/x64-windows/bin" >> $env:GITHUB_PATH
     xmake f -m release -o build/release --lunet_trace=n --lunet_verbose_trace=n -y
     if ($LASTEXITCODE -ne 0) { throw "release configure failed" }
+    $show = xmake show -t lunet-bin | Out-String
+    if ($show -match 'vcpkg::') { throw "Windows dependency wiring fell back to a vcpkg:: package" }
+    foreach ($marker in @('installed[\\/]x64-windows[\\/]include', 'lua51', 'uv', 'libz')) {
+        if ($show -notmatch $marker) { throw "Windows target metadata is missing: $marker" }
+    }
 }
 
 function Build-WorkflowRelease {
@@ -292,11 +297,11 @@ function New-WorkflowRuntimeArchive {
     Compress-Archive -Path (Join-Path $dist "*") -DestinationPath $env:RUNTIME_ARCHIVE -Force
 }
 
-# Runs dumpbin /dependents over the shipped binaries and copies every
-# non-system DLL they import from the vcpkg installation tree into the
-# archive root, so the archive boots without the vcpkg bin directory on
-# PATH. A dependency that exists in the tree but is not copied fails
-# the packaging step here instead of shipping a broken archive.
+# Runs dumpbin /dependents over the shipped binaries and recursively copies
+# every non-system DLL they import from vcpkg or the MSVC redistributable
+# into the archive root, so the archive boots without build-machine PATH
+# entries. A dependency that cannot be resolved from either the package
+# tree or the toolchain fails packaging instead of shipping a broken archive.
 function Copy-WorkflowRuntimeDependencies {
     param(
         [Parameter(Mandatory = $true)][string]$Destination
@@ -306,7 +311,11 @@ function Copy-WorkflowRuntimeDependencies {
     if (-not $root -or -not $triplet) { throw "VCPKG_ROOT/VCPKG_DEFAULT_TRIPLET are not set" }
     $bin = Join-Path (Join-Path $root "installed") (Join-Path $triplet "bin")
     if (-not (Test-Path $bin)) { throw "vcpkg bin directory missing: $bin" }
-    $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vsPath = & $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -latest -property installationPath
+    if (-not $vsPath) {
+        $vsPath = & $vswhere -products * -latest -property installationPath
+    }
     if (-not $vsPath) { throw "Visual Studio installation not found" }
     $dumpbin = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
@@ -314,25 +323,49 @@ function Copy-WorkflowRuntimeDependencies {
     $systemDlls = @(
         "kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "oleaut32",
         "ws2_32", "iphlpapi", "userenv", "psapi", "crypt32", "secur32", "dbghelp",
-        "ntdll", "msvcrt", "ucrtbase", "msvcp140", "vcruntime140", "vcruntime140_1",
-        "bcrypt", "ncrypt", "comdlg32", "shlwapi", "winmm", "version", "normaliz"
+        "ntdll", "msvcrt", "ucrtbase", "bcrypt", "ncrypt", "comdlg32", "shlwapi",
+        "winmm", "version", "normaliz", "imm32", "setupapi", "rpcrt4", "wldap32"
     )
-    $needed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $redistRoots = @(Get-ChildItem -Path (Join-Path $vsPath "VC\Redist\MSVC") -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName "x64\Microsoft.VC143.CRT" } |
+        Where-Object { Test-Path $_ })
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $seenFiles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $copied = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($file in (Get-ChildItem -Path $Destination -Recurse -Include *.dll, *.exe | ForEach-Object { $_.FullName })) {
+        $queue.Enqueue($file)
+    }
+    while ($queue.Count -gt 0) {
+        $file = $queue.Dequeue()
+        if (-not $seenFiles.Add($file)) { continue }
         $out = & $dumpbin.FullName /dependents $file | Out-String
         foreach ($match in [regex]::Matches($out, '(?m)^\s+(\S+\.dll)\s*$', 'IgnoreCase')) {
             $name = $match.Groups[1].Value
             if ($name -like 'api-ms-win-*') { continue }
-            if ($systemDlls -contains ($name -replace '\.dll$', '')) { continue }
-            [void]$needed.Add($name)
+            $stem = $name -replace '\.dll$', ''
+            if ($systemDlls -contains $stem) { continue }
+            $source = Join-Path $bin $name
+            if (-not (Test-Path $source) -and $name -match '^(msvcp|vcruntime).*\.dll$') {
+                foreach ($redist in $redistRoots) {
+                    $candidate = Join-Path $redist $name
+                    if (Test-Path $candidate) { $source = $candidate; break }
+                }
+            }
+            if (-not (Test-Path $source)) {
+                $systemCandidate = Join-Path "$env:SystemRoot\System32" $name
+                if (Test-Path $systemCandidate) { continue }
+                throw "runtime dependency missing from vcpkg/MSVC redist: $name"
+            }
+            $destinationFile = Join-Path $Destination $name
+            if (-not (Test-Path $destinationFile)) {
+                Copy-Item $source $destinationFile
+                [void]$copied.Add($name)
+                $queue.Enqueue($destinationFile)
+            }
         }
     }
-    foreach ($name in $needed) {
-        $source = Join-Path $bin $name
-        if (-not (Test-Path $source)) { throw "runtime dependency missing from $bin`: $name" }
-        Copy-Item $source (Join-Path $Destination $name)
-    }
-    Write-Host "runtime dependency closure: $($needed.Count) DLLs copied from $bin"
+    Write-Host "runtime dependency closure: $($copied.Count) DLLs copied"
 }
 
 function New-WorkflowSdkArchive {

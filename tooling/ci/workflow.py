@@ -227,10 +227,12 @@ def build_release() -> None:
 
 
 def find_one(root: Path, name: str) -> Path:
-    matches = sorted(root.rglob(name))
-    if not matches:
-        raise SystemExit(f"not found under {root}: {name}")
-    return matches[0]
+    for match in sorted(root.rglob(name)):
+        if ".deps" in match.parts:
+            continue
+        if match.is_file() and os.access(match, os.X_OK):
+            return match
+    raise SystemExit(f"not found under {root}: {name}")
 
 
 def verify_artifact(name: str) -> None:

@@ -9,7 +9,7 @@
 --      "$LUNET_BIN" examples/08_http.lua
 -- Use the .so spelling on Linux; on a release archive no env vars are
 -- needed because the cdylibs ship co-located in lunet/.
-local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
+local script_dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\\\][^/\\\\]+$") or "."
 
 local json = require("lunet.jsonic")
 local lnt = assert(loadfile(script_dir .. "/../ext/lnt_shared/lnt_shared.lua"))()

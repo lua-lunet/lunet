@@ -20,7 +20,7 @@ Prerequisites
        xmake jsonic-smoke  (runs test/smoke_jsonic.lua, not this file)
 ]]
 
-local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
+local script_dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\\\][^/\\\\]+$") or "."
 local ext_lua = script_dir .. "/../ext/jsonic/jsonic.lua"
 local chunk, err = loadfile(ext_lua)
 if not chunk then

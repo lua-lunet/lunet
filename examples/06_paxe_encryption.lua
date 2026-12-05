@@ -43,7 +43,7 @@ Exit status: 0 on success (or a documented SKIP), non-zero on any failed
 check or stalled receive — usable as a smoke test.
 ]]
 
-local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
+local script_dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\\\][^/\\\\]+$") or "."
 local chunk, load_err = loadfile(script_dir .. "/../ext/paxe/paxe.lua")
 if not chunk then
   error("cannot load paxe.lua (build the extension with 'xmake build-paxe'): "

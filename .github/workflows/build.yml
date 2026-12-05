@@ -17,6 +17,7 @@ name: Build
 on:
   push:
     branches: [ main, xmake ]
+    tags: [ 'v*' ]
     # A prose-only push (a README tweak, a docs page, release notes) used to
     # re-run the whole four-OS matrix plus every QA leg, first on the branch and
     # again on main. Nothing below reads markdown, so skip those pushes.
@@ -42,6 +43,11 @@ on:
         description: 'Comma-separated targets to build (empty = all): linux-amd64, linux-arm64, macos, windows'
         required: false
         default: ''
+      run_fuzz:
+        description: 'Run the heavy unseeded ASan fuzz leg (tag pushes run it automatically)'
+        required: false
+        default: false
+        type: boolean
       require_vcpkg_cache_hit:
         description: 'Require an exact vcpkg binary-cache hit with zero package builds'
         required: false
@@ -301,12 +307,23 @@ jobs:
     - name: Setup Rust toolchain
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache Rust extension artifacts
+    - name: Cache lnt_shared artifacts
       uses: Swatinem/rust-cache@v2
       with:
-        shared-key: ${{ runner.os }}-rust-ext-release-debug-${{ hashFiles('ext/lnt_shared/Cargo.toml', 'ext/lnt_shared/Cargo.lock', 'ext/jsonic/Cargo.toml', 'ext/jsonic/Cargo.lock') }}
+        shared-key: ${{ runner.os }}-lnt-shared-release-debug-${{ hashFiles('ext/lnt_shared/Cargo.toml', 'ext/lnt_shared/Cargo.lock') }}
         workspaces: |
           ext/lnt_shared -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST"
+
+    - name: Cache jsonic artifacts
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ runner.os }}-jsonic-release-debug-${{ hashFiles('ext/jsonic/Cargo.toml', 'ext/jsonic/Cargo.lock') }}
+        workspaces: |
           ext/jsonic -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -338,7 +355,7 @@ jobs:
     - name: Cache crypto artifacts
       uses: Swatinem/rust-cache@v2
       with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml', 'ext/crypto/build.rs') }}
         workspaces: ext/crypto -> target
         cache-targets: true
         cache-workspace-crates: true
@@ -382,6 +399,8 @@ jobs:
       with:
         path: ext/paxe/target
         key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-
 
     # PAXE (ext/paxe): the C ABI cdylib. The protocol core is a cargo git
     # dependency pinned to a released tag (ext/paxe/Cargo.toml), with the
@@ -1348,9 +1367,180 @@ jobs:
     - name: xmake check-types
       run: xmake check-types
 
+  # Heavy fuzz leg: the budgeted gate (spec/http_fuzz_spec.lua, fixed seeds,
+  # budget 400) runs under xmake test on ubuntu; this leg explores an
+  # unseeded (wall-clock) seed with a large budget through the ASan +
+  # easy-memory instrumented runtime. It runs on version-tag pushes
+  # (release time) and on explicit workflow_dispatch with run_fuzz=true.
+  fuzz:
+    name: Release fuzz (ASan + easy-memory)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.run_fuzz == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
+      - name: Install xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.2"
+      - name: Cache Lua QA rocks
+        uses: actions/cache@v4
+        with:
+          path: ~/.luarocks
+          key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
+      - name: Install dependencies
+        run: bash contributing/deps/debian.sh --ci
+      - name: Configure (ASan + easy-memory instrumented)
+        run: xmake f -c -m debug --asan=y --easy_memory=y -y
+      - name: Build
+        run: xmake build lunet-bin
+      - name: Fuzz (unseeded, large budget)
+        run: |
+          LUNET_BIN=$(find build -name 'lunet-run' -type f -print -quit)
+          test -n "$LUNET_BIN"
+          SEED=$(( $(date +%s) % 4294967295 + 1 ))
+          echo "Release fuzz seed: $SEED (replay with LUNET_FUZZ_SEED=$SEED)"
+          LUNET_FUZZ_SEED=$SEED LUNET_FUZZ_BUDGET=50000 \
+            ASAN_OPTIONS=detect_leaks=0 \
+            "$LUNET_BIN" bin/fuzz-nightly.lua
+
+  # Identity job for tag pushes: resolves the version tag and its commit.
+  # There is deliberately NO pre-existing Build-gate requirement: the tag
+  # run itself builds the matrix, runs fuzz, and publishes from that same
+  # run's artifacts. publication is gated on the publishable output.
+  release-identity:
+    name: Resolve release identity
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      publishable: ${{ steps.resolve.outputs.publishable }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+      - name: Resolve release identity
+        id: resolve
+        run: |
+          set -euo pipefail
+          CANDIDATE="${GITHUB_REF#refs/tags/}"
+          PUBLISHABLE=false
+          TAG=""
+          if [[ "$CANDIDATE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+            PUBLISHABLE=true
+            TAG="$CANDIDATE"
+          fi
+          if [[ "$PUBLISHABLE" == "true" ]]; then
+            SHA=$(git rev-parse "${TAG}^{commit}")
+          else
+            SHA=$(git rev-parse HEAD)
+          fi
+          {
+            echo "sha=$SHA"
+            echo "tag=$TAG"
+            echo "publishable=$PUBLISHABLE"
+          } >> "$GITHUB_OUTPUT"
+
+  # Single combined publish host: stage every archive (unix + macos +
+  # windows), create the release once with all nine assets, and verify the
+  # final remote state. One host setup instead of two separate publish
+  # hosts paying the LuaJIT/Teal install twice (the old split was a false
+  # optimisation: it duplicated the host setup and split the release
+  # creation into create-then-upload).
+  publish:
+    timeout-minutes: 30
+    name: Publish release (all nine assets)
+    if: needs.release-identity.outputs.publishable == 'true'
+    needs: [release-identity, build, fuzz]
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.release-identity.outputs.sha }}
+        fetch-depth: 0
+
+    - name: Verify release SHA
+      run: test "$(git rev-parse HEAD)" = "${{ needs.release-identity.outputs.sha }}"
+
+    - name: Setup xmake
+      uses: xmake-io/github-action-setup-xmake@v1
+      with:
+        xmake-version: "3.1.2"
+
+    - name: Install LuaJIT and Teal
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq luajit luarocks
+        sudo luarocks --lua-version=5.1 install tl 0.24.8-1
+
+    - name: Download all release archives
+      uses: actions/download-artifact@v4
+      with:
+        pattern: release-*
+        path: release-artifacts
+
+    - name: Generate release notes
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
+      run: |
+        xmake lua bin/generate_release_notes.lua
+        cat .tmp/release-notes.md
+
+    - name: Stage and verify all assets
+      id: preflight
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.release-identity.outputs.sha }}
+      run: |
+        luajit bin/verify_release_assets.lua stage-unix release-artifacts release-staged .tmp/release-checksums/unix "$LUNET_RELEASE_TAG" .
+        luajit bin/verify_release_assets.lua stage-windows release-artifacts release-staged-windows .tmp/release-checksums/windows "$LUNET_RELEASE_TAG" .
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-unix-pre "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS release-staged
+
+    - name: Create release with all nine assets
+      if: steps.preflight.outputs.release_present != 'true'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ needs.release-identity.outputs.tag }}
+        name: ${{ needs.release-identity.outputs.tag }}
+        target_commitish: ${{ needs.release-identity.outputs.sha }}
+        body_path: .tmp/release-notes.md
+        fail_on_unmatched_files: true
+        overwrite_files: false
+        files: |
+          release-staged/lunet-linux-amd64.tar.gz
+          release-staged/lunet-linux-arm64.tar.gz
+          release-staged/lunet-macos.tar.gz
+          release-staged-windows/lunet-windows-amd64.zip
+          release-staged/lunet-linux-amd64-sdk.tar.gz
+          release-staged/lunet-linux-arm64-sdk.tar.gz
+          release-staged/lunet-macos-sdk.tar.gz
+          release-staged-windows/lunet-windows-amd64-sdk.zip
+          release-staged/lunet_fetch_release_${{ needs.release-identity.outputs.tag }}.lua
+
+    - name: Verify final release assets
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
+        LUNET_RELEASE_SHA: ${{ needs.release-identity.outputs.sha }}
+      run: |
+        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
+        luajit bin/verify_release_assets.lua remote-final "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS "" .tmp/release-checksums/windows/SHA256SUMS release-staged-windows
+
   build-gate:
     name: Build gate
-    needs: [detect-changes, setup-matrix, build, stress, embed-scripts, easy-memory, lua-qa]
+    needs: [detect-changes, setup-matrix, build, stress, embed-scripts, easy-memory, lua-qa, fuzz, release-identity, publish]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1365,6 +1555,9 @@ jobs:
           EMBED: ${{ needs.embed-scripts.result }}
           EASYMEM: ${{ needs.easy-memory.result }}
           LUAQA: ${{ needs.lua-qa.result }}
+          FUZZ: ${{ needs.fuzz.result }}
+          RELID: ${{ needs.release-identity.result }}
+          PUB: ${{ needs.publish.result }}
         run: |
           if [[ "$DETECT" != "success" ]]; then
             echo "Change detection failed: $DETECT"
@@ -1377,6 +1570,15 @@ jobs:
           for result in "$SETUP" "$BUILD" "$STRESS" "$EMBED" "$EASYMEM" "$LUAQA"; do
             if [[ "$result" != "success" ]]; then
               echo "Required job result: $result"
+              exit 1
+            fi
+          done
+          # Conditional jobs: skipped is a legitimate state on PRs and
+          # non-tag pushes (fuzz and publish only run on tag pushes or
+          # explicit dispatch).
+          for result in "$FUZZ" "$RELID" "$PUB"; do
+            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
+              echo "Conditional job result: $result"
               exit 1
             fi
           done

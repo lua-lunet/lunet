@@ -121,6 +121,8 @@ jobs:
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
       CARGO_TERM_COLOR: always
       VCPKG_COMMIT: 1c690c20c9d0a0bb0e659468556bed30eaf6a90a
+      CACHE_WRITES: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      VCPKG_REQUIRE_WARM: ${{ inputs.require_vcpkg_cache_hit == true || startsWith(github.ref, 'refs/tags/v') }}
 
     steps:
       - name: Checkout
@@ -168,7 +170,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .tmp/xmake-install
-          key: ${{ matrix.target_key }}-${{ runner.arch }}-xmake-install-v1-${{ hashFiles('.mise.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-xmake-install-v1-${{ hashFiles('.mise.toml') }}
           restore-keys: |
             ${{ matrix.target_key }}-${{ runner.arch }}-xmake-install-v1-
 
@@ -220,7 +222,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .tmp/luals
-          key: ${{ matrix.target_key }}-${{ runner.arch }}-luals-3.15.0-v1-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-luals-3.15.0-v1
           restore-keys: |
             ${{ matrix.target_key }}-${{ runner.arch }}-luals-3.15.0-v1-
 
@@ -259,7 +261,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .tmp/release-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-
 
@@ -278,7 +280,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.luarocks
-          key: ${{ matrix.target_key }}-${{ runner.arch }}-lua51-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh', 'contributing/deps/debian.sh', 'contributing/deps/macos.sh') }}-${{ steps.platform.outputs.image }}
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-lua51-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh', 'contributing/deps/debian.sh', 'contributing/deps/macos.sh') }}
           restore-keys: |
             ${{ matrix.target_key }}-${{ runner.arch }}-lua51-qa-v1-
 
@@ -317,9 +319,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-          key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-v1-${{ hashFiles('contributing/deps/windows.ps1', 'xmake.lua') }}-${{ steps.platform-windows.outputs.image }}
+          key: windows-x64-vcpkg-bin-${{ env.VCPKG_COMMIT }}-x64-windows-v1-${{ hashFiles('contributing/deps/windows.ps1') }}
           restore-keys: |
-            windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-v1-
+            windows-x64-vcpkg-bin-${{ env.VCPKG_COMMIT }}-x64-windows-v1-
 
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
@@ -334,19 +336,18 @@ jobs:
         uses: lukka/run-vcpkg@v11
         with:
           vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
-          doNotCache: false
+          doNotCache: true
         env:
           VCPKG_DEFAULT_TRIPLET: x64-windows
-          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ github.event_name == ''push'' && ''readwrite'' || ''read'' }}'
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ env.CACHE_WRITES == ''true'' && ''readwrite'' || ''read'' }}'
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
         id: vcpkg-deps
         shell: pwsh
         env:
-          VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ github.event_name == ''push'' && ''readwrite'' || ''read'' }}'
-        run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ env.CACHE_WRITES == ''true'' && ''readwrite'' || ''read'' }}'
+        run: pwsh contributing/deps/windows.ps1
 
       - name: Restore Windows Lua QA toolchain
         id: windows-lua-qa-cache
@@ -357,7 +358,7 @@ jobs:
             ~/.lunet-qa-tools
             ~/.lunet-qa-luajit
             ~/.luarocks
-          key: windows-x64-lua51-qa-v1-3.13.0-${{ env.VCPKG_COMMIT }}-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/windows.ps1') }}-${{ steps.platform-windows.outputs.image }}
+          key: windows-x64-lua51-qa-v1-3.13.0-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/windows.ps1') }}
           restore-keys: |
             windows-x64-lua51-qa-v1-3.13.0-
 
@@ -544,7 +545,7 @@ jobs:
           cache-all-crates: true
           add-rust-environment-hash-key: true
           env-vars: 'CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG'
-          save-if: ${{ github.event_name == 'push' }}
+          save-if: ${{ env.CACHE_WRITES == 'true' }}
 
       - name: Restore lnt_shared target cache
         id: lnt-target-cache
@@ -910,7 +911,7 @@ jobs:
             ${{ matrix.sdk_archive }}
 
       - name: Save release build tree
-        if: github.event_name == 'push' && steps.release-tree-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.release-tree-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/release
@@ -958,7 +959,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "socket regression suite failed" }
 
       - name: Save socket-stress build tree
-        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.stress-tree-cache.outputs.cache-hit != 'true'
+        if: env.FULL_PATH == 'true' && env.CACHE_WRITES == 'true' && steps.stress-tree-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/stress
@@ -989,7 +990,7 @@ jobs:
           if (-not (Test-Path .tmp/generated/lunet_embed_scripts_blob.h)) { throw "embedded script header missing" }
 
       - name: Save embed-scripts build tree
-        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.embed-tree-cache.outputs.cache-hit != 'true'
+        if: env.FULL_PATH == 'true' && env.CACHE_WRITES == 'true' && steps.embed-tree-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/embed
@@ -1060,21 +1061,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "fuzz failed (exit $LASTEXITCODE)" }
 
       - name: Save ASan/EasyMem build tree
-        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.asan-tree-cache.outputs.cache-hit != 'true'
+        if: env.FULL_PATH == 'true' && env.CACHE_WRITES == 'true' && steps.asan-tree-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: build/asan
           key: ${{ steps.asan-tree-cache.outputs.cache-primary-key }}
 
       - name: Save xmake installation
-        if: github.event_name == 'push' && steps.xmake-install-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.xmake-install-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .tmp/xmake-install
           key: ${{ steps.xmake-install-cache.outputs.cache-primary-key }}
 
       - name: Save xmake package cache
-        if: github.event_name == 'push' && steps.xmake-package-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.xmake-package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -1083,28 +1084,28 @@ jobs:
           key: ${{ steps.xmake-package-cache.outputs.cache-primary-key }}
 
       - name: Save LuaLS
-        if: github.event_name == 'push' && steps.luals-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.luals-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .tmp/luals
           key: ${{ steps.luals-cache.outputs.cache-primary-key }}
 
       - name: Save release tooling
-        if: matrix.target_key == 'linux-amd64' && github.event_name == 'push' && steps.release-tools-cache.outputs.cache-hit != 'true'
+        if: matrix.target_key == 'linux-amd64' && env.CACHE_WRITES == 'true' && steps.release-tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .tmp/release-tools
           key: ${{ steps.release-tools-cache.outputs.cache-primary-key }}
 
       - name: Save Lua QA rocks
-        if: runner.os != 'Windows' && github.event_name == 'push' && steps.lua-qa-cache.outputs.cache-hit != 'true'
+        if: runner.os != 'Windows' && env.CACHE_WRITES == 'true' && steps.lua-qa-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.luarocks
           key: ${{ steps.lua-qa-cache.outputs.cache-primary-key }}
 
       - name: Save Windows Lua QA toolchain
-        if: env.FULL_PATH == 'true' && runner.os == 'Windows' && github.event_name == 'push' && steps.windows-lua-qa-cache.outputs.cache-hit != 'true'
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows' && env.CACHE_WRITES == 'true' && steps.windows-lua-qa-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -1114,56 +1115,72 @@ jobs:
           key: ${{ steps.windows-lua-qa-cache.outputs.cache-primary-key }}
 
       - name: Save apt archives
-        if: runner.os == 'Linux' && github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && env.CACHE_WRITES == 'true' && steps.apt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .tmp/apt-cache
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
 
       - name: Save Homebrew downloads
-        if: runner.os == 'macOS' && github.event_name == 'push' && steps.brew-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'macOS' && env.CACHE_WRITES == 'true' && steps.brew-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/Library/Caches/Homebrew
           key: ${{ steps.brew-cache.outputs.cache-primary-key }}
 
       - name: Save vcpkg binary cache
-        if: runner.os == 'Windows' && github.event_name == 'push' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && env.CACHE_WRITES == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
+      - name: Verify vcpkg cache key
+        id: vcpkg-cache-verify
+        if: runner.os == 'Windows' && env.VCPKG_REQUIRE_WARM == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+          lookup-only: true
+
+      - name: Require warm vcpkg binary cache
+        if: runner.os == 'Windows' && env.VCPKG_REQUIRE_WARM == 'true'
+        shell: pwsh
+        env:
+          VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache-verify.outputs.cache-hit }}
+        run: pwsh contributing/deps/windows.ps1 -ValidateOnly -RequireWarmBinaryCache
+
       - name: Save Rust toolchains
-        if: github.event_name == 'push' && steps.rustup-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.rustup-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.rustup
           key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
 
       - name: Save lnt_shared target cache
-        if: github.event_name == 'push' && steps.lnt-target-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.lnt-target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ext/lnt_shared/target
           key: ${{ steps.lnt-target-cache.outputs.cache-primary-key }}
 
       - name: Save jsonic target cache
-        if: github.event_name == 'push' && steps.jsonic-target-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.jsonic-target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ext/jsonic/target
           key: ${{ steps.jsonic-target-cache.outputs.cache-primary-key }}
 
       - name: Save crypto target cache
-        if: github.event_name == 'push' && steps.crypto-target-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.crypto-target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ext/crypto/target
           key: ${{ steps.crypto-target-cache.outputs.cache-primary-key }}
 
       - name: Save PAXE target cache
-        if: github.event_name == 'push' && steps.paxe-target-cache.outputs.cache-hit != 'true'
+        if: env.CACHE_WRITES == 'true' && steps.paxe-target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ext/paxe/target
@@ -1193,7 +1210,7 @@ jobs:
         with:
           path: .tmp/release-tools
           fail-on-cache-miss: true
-          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}
       - name: Activate release tooling
         run: bash contributing/deps/release-tools.sh activate .tmp/release-tools
       - name: Verify release identity

@@ -1,5 +1,6 @@
 param(
-    [switch]$RequireWarmBinaryCache
+    [switch]$RequireWarmBinaryCache,
+    [switch]$ValidateOnly
 )
 
 $packages = @(
@@ -14,8 +15,10 @@ $packages = @(
 )
 
 $logPath = Join-Path (Get-Location) ".tmp/vcpkg-cache-proof.log"
-New-Item -ItemType Directory -Force -Path (Split-Path $logPath) | Out-Null
-Set-Content -Path $logPath -Value "vcpkg install proof"
+if (-not $ValidateOnly) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $logPath) | Out-Null
+    Set-Content -Path $logPath -Value "vcpkg install proof"
+}
 
 function Invoke-VcpkgWithRetry {
     param(
@@ -38,23 +41,30 @@ function Invoke-VcpkgWithRetry {
     }
 }
 
-$elapsed = (Measure-Command {
-    foreach ($package in $packages) {
-        Invoke-VcpkgWithRetry $package
-    }
-}).TotalSeconds
+if (-not $ValidateOnly) {
+    $elapsed = (Measure-Command {
+        foreach ($package in $packages) {
+            Invoke-VcpkgWithRetry $package
+        }
+    }).TotalSeconds
 
-$installed = & vcpkg list 2>&1 | Tee-Object -FilePath $logPath -Append | Out-String
-foreach ($package in $packages) {
-    $name = ($package -split '[:\[]', 2)[0]
-    if ($installed -notmatch [regex]::Escape($name)) {
-        throw "vcpkg package missing after install: $name"
+    $installed = & vcpkg list 2>&1 | Tee-Object -FilePath $logPath -Append | Out-String
+    foreach ($package in $packages) {
+        $name = ($package -split '[:\[]', 2)[0]
+        if ($installed -notmatch [regex]::Escape($name)) {
+            throw "vcpkg package missing after install: $name"
+        }
     }
 }
 
+if (-not (Test-Path $logPath)) {
+    throw "vcpkg cache proof log missing: $logPath"
+}
 $restored = @(Select-String -Path $logPath -Pattern 'Restored .* from ').Count
 $built = @(Select-String -Path $logPath -Pattern '^\s*Building ').Count
-Write-Host "vcpkg install summary: $restored restored, $built built, $([math]::Round($elapsed, 1))s"
+if (-not $ValidateOnly) {
+    Write-Host "vcpkg install summary: $restored restored, $built built, $([math]::Round($elapsed, 1))s"
+}
 
 if ($RequireWarmBinaryCache) {
     if ($env:VCPKG_CACHE_HIT -ne "true") {

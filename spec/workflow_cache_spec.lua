@@ -51,14 +51,4 @@ describe("workflow cache policy", function()
       end
     end
   end)
-
-  it("requires an exact warm vcpkg cache on tag pushes and explicit validation", function()
-    local body = read_workflow("build.yml")
-    local requirement = body:match("VCPKG_REQUIRE_WARM:[^\n]+") or ""
-    assert.is_truthy(body:find("VCPKG_REQUIRE_WARM:", 1, true))
-    assert.is_truthy(requirement:find("inputs.require_vcpkg_cache_hit", 1, true))
-    assert.is_truthy(requirement:find("startsWith(github.ref, 'refs/tags/v')", 1, true))
-    assert.is_nil(requirement:find("refs/heads/main", 1, true))
-    assert.is_truthy(body:find("-ValidateOnly -RequireWarmBinaryCache", 1, true))
-  end)
 end)

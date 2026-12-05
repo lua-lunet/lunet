@@ -23,16 +23,6 @@ on:
         required: false
         default: false
         type: boolean
-      require_vcpkg_cache_hit:
-        description: 'Require an exact vcpkg binary-cache hit with zero package builds'
-        required: false
-        default: false
-        type: boolean
-      require_warm_caches:
-        description: 'Require exact xmake, Lua QA, LuaLS and release-tree cache hits'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -122,7 +112,6 @@ jobs:
       CARGO_TERM_COLOR: always
       VCPKG_COMMIT: 1c690c20c9d0a0bb0e659468556bed30eaf6a90a
       CACHE_WRITES: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-      VCPKG_REQUIRE_WARM: ${{ inputs.require_vcpkg_cache_hit == true || startsWith(github.ref, 'refs/tags/v') }}
 
     steps:
       - name: Checkout
@@ -372,25 +361,6 @@ jobs:
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/tooling/ci/workflow.psm1"
           Invoke-WorkflowStep prepare-windows-lua-qa
-
-      - name: Require warm caches (Unix)
-        if: inputs.require_warm_caches == true && runner.os != 'Windows'
-        env:
-          XMAKE_CACHE_HIT: ${{ steps.xmake-install-cache.outputs.cache-hit }}
-          LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-          LUALS_CACHE_HIT: ${{ steps.luals-cache.outputs.cache-hit }}
-        run: python3 tooling/ci/workflow.py require-warm-caches
-
-      - name: Require warm caches (Windows)
-        if: inputs.require_warm_caches == true && runner.os == 'Windows'
-        shell: pwsh
-        env:
-          XMAKE_CACHE_HIT: ${{ steps.xmake-install-cache.outputs.cache-hit }}
-          LUA_QA_CACHE_HIT: ${{ steps.windows-lua-qa-cache.outputs.cache-hit }}
-          LUALS_CACHE_HIT: ${{ steps.luals-cache.outputs.cache-hit }}
-        run: |
-          Import-Module "$env:GITHUB_WORKSPACE/tooling/ci/workflow.psm1"
-          Invoke-WorkflowStep require-warm-caches
 
       - name: Locate xmake package cache (Unix)
         id: xmake-package-path
@@ -937,22 +907,6 @@ jobs:
         with:
           path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-
-      - name: Verify vcpkg cache key
-        id: vcpkg-cache-verify
-        if: runner.os == 'Windows' && env.VCPKG_REQUIRE_WARM == 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-          lookup-only: true
-
-      - name: Require warm vcpkg binary cache
-        if: runner.os == 'Windows' && env.VCPKG_REQUIRE_WARM == 'true'
-        shell: pwsh
-        env:
-          VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache-verify.outputs.cache-hit }}
-        run: pwsh contributing/deps/windows.ps1 -ValidateOnly -RequireWarmBinaryCache
 
       - name: Save Rust toolchains
         if: env.CACHE_WRITES == 'true' && steps.rustup-cache.outputs.cache-hit != 'true'

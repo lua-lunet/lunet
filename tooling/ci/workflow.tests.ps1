@@ -34,21 +34,6 @@ try {
     if ((Get-Content -LiteralPath $outputPath -Raw) -notmatch '^version=\S+\s*$') {
         throw 'The resolve-xmake-version invocation did not write a version output.'
     }
-
-    $env:XMAKE_CACHE_HIT = 'true'
-    $env:LUA_QA_CACHE_HIT = 'true'
-    $env:LUALS_CACHE_HIT = 'true'
-    Invoke-WorkflowStep require-warm-caches
-    $env:LUA_QA_CACHE_HIT = 'false'
-    $rejectedMiss = $false
-    try {
-        Invoke-WorkflowStep require-warm-caches
-    } catch {
-        $rejectedMiss = $true
-    }
-    if (-not $rejectedMiss) {
-        throw 'The require-warm-caches invocation accepted a cache miss.'
-    }
 } finally {
     Pop-Location
 }

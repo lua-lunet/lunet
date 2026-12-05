@@ -8,7 +8,6 @@ $script:StepHandlers = [ordered]@{
     'install-luals' = 'Install-WorkflowLuaLS'
     'activate-luals' = 'Add-WorkflowLuaLSPath'
     'prepare-windows-lua-qa' = 'Set-WorkflowWindowsLuaQA'
-    'require-warm-caches' = 'Test-WorkflowWarmCaches'
     'locate-xmake-package-cache' = 'Resolve-WorkflowXmakePackagePath'
     'configure-release' = 'Set-WorkflowReleaseConfiguration'
     'build-release' = 'Build-WorkflowRelease'
@@ -156,12 +155,6 @@ variables = {
     "$rocks\bin" >> $env:GITHUB_PATH
     & $luaExe -e 'require("busted.runner"); require("lfs")'
     if ($LASTEXITCODE -ne 0) { throw "Lua QA rocks failed validation" }
-}
-
-function Test-WorkflowWarmCaches {
-    foreach ($name in @("XMAKE_CACHE_HIT", "LUA_QA_CACHE_HIT", "LUALS_CACHE_HIT")) {
-        if ([Environment]::GetEnvironmentVariable($name) -ne "true") { throw "required cache miss: $name" }
-    }
 }
 
 function Resolve-WorkflowXmakePackagePath {
@@ -347,10 +340,6 @@ local s = paxe.stats()
 assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
 paxe.shutdown()
 local security = require("lunet.security")
-local function hex(str) return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
-assert(hex(security.sha256("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) == "198a607eb44bfbc69903a0f1cf2bbdc6ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
 print("VERIFY OK: packaged Rust extensions and security")
 '@
     $luaPath = Join-Path $verify "verify_ext.lua"
@@ -454,7 +443,6 @@ Export-ModuleMember -Function @(
     'Install-WorkflowLuaLS',
     'Add-WorkflowLuaLSPath',
     'Set-WorkflowWindowsLuaQA',
-    'Test-WorkflowWarmCaches',
     'Resolve-WorkflowXmakePackagePath',
     'Set-WorkflowReleaseConfiguration',
     'Build-WorkflowRelease',

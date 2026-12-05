@@ -43,7 +43,10 @@ local function run_tool(cmdline)
 end
 
 local plat = os.subhost() -- windows / macosx / linux
-local builddir = path.join(os.projectdir(), "build", plat, os.subarch(), "release")
+-- Honor the LUNET_BUILD_DIR override (the CI workflow builds into a
+-- normalized build/release tree); otherwise fall back to the default
+-- xmake layout build/<platform>/<arch>/release.
+local builddir = os.getenv("LUNET_BUILD_DIR") or path.join(os.projectdir(), "build", plat, os.subarch(), "release")
 if not os.isdir(builddir) then
     fail("release build directory not found: " .. builddir ..
         " (run `xmake f -m release -y && xmake build` first)")

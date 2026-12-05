@@ -508,11 +508,15 @@ jobs:
 
       - name: Hardening verification (Unix)
         if: runner.os != 'Windows'
+        env:
+          LUNET_BUILD_DIR: build/release
         run: xmake verify-hardening
 
       - name: Hardening verification (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          LUNET_BUILD_DIR: build/release
         run: |
           xmake verify-hardening
           if ($LASTEXITCODE -ne 0) { throw "hardening verification failed" }

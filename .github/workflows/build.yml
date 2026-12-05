@@ -267,9 +267,10 @@ jobs:
         if: matrix.target_key == 'linux-amd64' && steps.release-tools-cache.outputs.cache-hit != 'true'
         run: bash contributing/deps/release-tools.sh install .tmp/release-tools
 
-      - name: Activate release tooling
-        if: matrix.target_key == 'linux-amd64'
-        run: bash contributing/deps/release-tools.sh activate .tmp/release-tools
+      # Release tooling is intentionally NOT activated in this job: it is
+      # only warmed here for the publish job's cache. Activating it would put
+      # its luajit and LUAROCKS_CONFIG onto PATH/env and corrupt the QA rocks
+      # bootstrap in "Install dependencies (Linux)".
 
       - name: Restore Lua QA rocks
         id: lua-qa-cache

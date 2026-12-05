@@ -134,6 +134,7 @@ jobs:
             "$LUNET_BIN" bin/fuzz-nightly.lua
 
   build-unix:
+    timeout-minutes: 25
     name: ${{ matrix.os }}
     needs: prepare-release
     runs-on: ${{ matrix.os }}
@@ -464,6 +465,7 @@ jobs:
         path: lunet-macos-sdk.tar.gz
 
   build-windows:
+    timeout-minutes: 25
     name: blacksmith-4vcpu-windows-2025
     needs: prepare-release
     runs-on: blacksmith-4vcpu-windows-2025
@@ -821,6 +823,7 @@ jobs:
   # release notes, as soon as those legs finish — Windows does not hold
   # them back.
   publish-unix:
+    timeout-minutes: 25
     name: Publish release (unix + macos assets)
     if: needs.prepare-release.outputs.publishable == 'true'
     needs: [prepare-release, build-unix, fuzz]
@@ -930,6 +933,7 @@ jobs:
   # by publish-unix. Existing Windows assets are never overwritten; the
   # final remote check requires the exact nine-asset set.
   publish-windows:
+    timeout-minutes: 25
     name: Publish release (windows assets)
     if: needs.prepare-release.outputs.publishable == 'true'
     needs: [prepare-release, build-windows, publish-unix]

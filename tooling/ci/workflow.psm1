@@ -168,6 +168,9 @@ function Resolve-WorkflowXmakePackagePath {
     $path = (xmake l -c 'import("core.package.package"); print(package.installdir())').Trim()
     if (-not $path) { throw "xmake returned an empty package cache path" }
     "path=$path" >> $env:GITHUB_OUTPUT
+    $repositories = Join-Path $HOME ".xmake/repositories"
+    New-Item -ItemType Directory -Force -Path $repositories | Out-Null
+    "repositories=$repositories" >> $env:GITHUB_OUTPUT
 }
 
 function Set-WorkflowReleaseConfiguration {

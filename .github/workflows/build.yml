@@ -338,6 +338,11 @@ jobs:
           VCPKG_DEFAULT_TRIPLET: x64-windows
           VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ env.CACHE_WRITES == ''true'' && ''readwrite'' || ''read'' }}'
 
+      - name: Export vcpkg binary-cache source
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"VCPKG_BINARY_SOURCES=clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ env.CACHE_WRITES == ''true'' && ''readwrite'' || ''read'' }}" >> $env:GITHUB_ENV'
+
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
         id: vcpkg-deps
@@ -406,7 +411,7 @@ jobs:
         with:
           path: |
             ${{ steps.xmake-package-path.outputs.path || steps.xmake-package-path-windows.outputs.path }}
-            ~/.xmake/repositories
+            ${{ steps.xmake-package-path.outputs.repositories || steps.xmake-package-path-windows.outputs.repositories }}
           key: ${{ matrix.target_key }}-${{ runner.arch }}-xmake-packages-v1-${{ hashFiles('.mise.toml', 'xmake.lua', 'contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
           restore-keys: |
             ${{ matrix.target_key }}-${{ runner.arch }}-xmake-packages-v1-
@@ -878,7 +883,7 @@ jobs:
         with:
           path: |
             ${{ steps.xmake-package-path.outputs.path || steps.xmake-package-path-windows.outputs.path }}
-            ~/.xmake/repositories
+            ${{ steps.xmake-package-path.outputs.repositories || steps.xmake-package-path-windows.outputs.repositories }}
           key: ${{ steps.xmake-package-cache.outputs.cache-primary-key }}
 
       - name: Save LuaLS

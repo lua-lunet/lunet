@@ -211,6 +211,9 @@ def xmake_package_path() -> None:
     if not path:
         raise SystemExit("xmake returned an empty package cache path")
     output("path", path)
+    repositories = os.path.join(os.path.expanduser("~"), ".xmake", "repositories")
+    os.makedirs(repositories, exist_ok=True)
+    output("repositories", repositories)
 
 
 def require_warm_caches() -> None:

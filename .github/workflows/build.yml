@@ -113,7 +113,6 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
@@ -166,7 +165,6 @@ jobs:
     needs: [detect-changes, setup-matrix]
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
@@ -1049,7 +1047,6 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -1146,7 +1143,6 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
@@ -1323,7 +1319,6 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: Install xmake

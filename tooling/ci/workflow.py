@@ -429,8 +429,10 @@ def lua_qa() -> None:
 def stress() -> None:
     env = os.environ.copy()
     env["LUNET_BUILD_DIR"] = "build/stress"
-    # The complete local suite observed 2.532s warm; retain only small headroom.
-    run("xmake", "stress", env=env, timeout=8)
+    # Warm suite is ~2.5s, but xmake stress may first compile the stress
+    # target or warm the runner, which has exceeded 8s on CI. Keep the
+    # budget inside the 1-minute workflow step timeout.
+    run("xmake", "stress", env=env, timeout=55)
 
 
 def embed() -> None:

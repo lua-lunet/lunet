@@ -17,8 +17,6 @@
 --        -d '{"user":{"email":"alice@example.com","password":"alice@example.com"}}'
 --   TOKEN=... (from the previous response)
 --   curl -s localhost:18084/me -H "Authorization: Bearer $TOKEN"
-local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
-
 local json = require("lunet.jsonic")
 local security = require("lunet.security")
 local lunet = require("lunet")
@@ -176,6 +174,8 @@ lunet.spawn(function()
   assert(me_denied == 401, "/me without token should be 401, got " .. tostring(me_denied))
 
   print("self-test PASS: login 200, bad login 401, /me 200, /me unauthenticated 401")
-  print("ready: curl -s -X POST localhost:" .. PORT .. "/login -H 'Content-Type: application/json' -d '{\"user\":{\"email\":\"alice@example.com\",\"password\":\"alice@example.com\"}}'")
+  print("ready: curl -s -X POST localhost:" .. PORT
+    .. "/login -H 'Content-Type: application/json' -d "
+    .. "'{\"user\":{\"email\":\"alice@example.com\",\"password\":\"alice@example.com\"}}'")
   print("then: TOKEN=... ; curl -s localhost:" .. PORT .. "/me -H \"Authorization: Bearer $TOKEN\"")
 end)

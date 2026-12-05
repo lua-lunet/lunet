@@ -17,7 +17,7 @@ rocks_trees = { "$prefix/rocks" }
 variables = {
     LUA_DIR = "$prefix",
     LUA_BINDIR = "$prefix/bin",
-    LUA_INCDIR = "$prefix/include",
+    LUA_INCDIR = "$prefix/include/luajit-2.1",
     LUA_LIBDIR = "$prefix/lib",
     LUA = "$prefix/bin/luajit"
 }

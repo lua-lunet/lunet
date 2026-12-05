@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install pkg-config libuv luajit zlib sqlite3 libsodium curl libpq mysql-client coreutils luarocks lua-language-server
+packages=(pkg-config libuv luajit zlib sqlite3 libsodium curl libpq mysql-client coreutils luarocks)
+if ! command -v lua-language-server >/dev/null 2>&1; then
+    packages+=(lua-language-server)
+fi
+HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install "${packages[@]}"
 
 echo ""
 echo "=== Keg-only PKG_CONFIG_PATH hint ==="

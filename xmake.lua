@@ -835,8 +835,23 @@ local function lunet_trim(s)
     return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
 end
 
+local function lunet_mode_dirs(mode)
+    local builddir = os.getenv("LUNET_BUILD_DIR")
+    if builddir and builddir ~= "" then
+        return os.dirs(path.join(builddir, "**", mode, "lunet"))
+    end
+    return os.dirs("build/**/" .. mode .. "/lunet")
+end
+
 local function lunet_runner_path(mode)
     local runner_name = is_host("windows") and "lunet-run.exe" or "lunet-run"
+    local builddir = os.getenv("LUNET_BUILD_DIR")
+    if builddir and builddir ~= "" then
+        local explicit = os.files(path.join(builddir, "**", mode, runner_name))
+        if #explicit > 0 then
+            return explicit[1]
+        end
+    end
     local matches = os.files("build/**/" .. mode .. "/" .. runner_name)
     if #matches == 0 then
         raise("lunet runner not found for mode: " .. mode)
@@ -921,6 +936,9 @@ task("check")
             path.join(os.getenv("HOME") or "", ".luarocks", "bin", "luacheck"),
             "luacheck",
         }
+        if is_host("windows") then
+            table.insert(candidates, path.join(os.getenv("HOME") or "", ".luarocks", "bin", "luacheck.bat"))
+        end
         local luacheck = nil
         for _, candidate in ipairs(candidates) do
             if candidate == "luacheck" or os.isfile(candidate) then
@@ -989,7 +1007,7 @@ task("test")
             if LUNET_EXT.jsonic then os.exec("xmake build-jsonic") end
         end
         local mode = get_config("mode") or "release"
-        local dirs = os.dirs("build/**/" .. mode .. "/lunet")
+        local dirs = lunet_mode_dirs(mode)
         local cpath = os.getenv("LUA_CPATH") or ""
         if #dirs > 0 then
             local ext = is_host("windows") and "?.dll" or "?.so"
@@ -1032,7 +1050,7 @@ task("test")
         -- binary by its target's after_build; put the release directory on
         -- the path (module "lunet.sqlite3" expands against it to
         -- release/lunet/sqlite3.lua).
-        local build_dirs = os.dirs("build/**/" .. (get_config("mode") or "release") .. "/lunet")
+        local build_dirs = lunet_mode_dirs(get_config("mode") or "release")
         if #build_dirs > 0 then
             lua_path = path.join(os.projectdir(), path.directory(build_dirs[1]), "?.lua") .. ";" .. (lua_path or ";")
         end
@@ -1215,7 +1233,14 @@ task("build-debug")
         description = "Configure and build debug trace profile"
     }
     on_run(function ()
-        os.exec("xmake f -c -m debug --lunet_trace=y --lunet_verbose_trace=n -y")
+        local args = {"f", "-c", "-m", "debug", "--lunet_trace=y", "--lunet_verbose_trace=n"}
+        local builddir = os.getenv("LUNET_BUILD_DIR")
+        if builddir and builddir ~= "" then
+            table.insert(args, "-o")
+            table.insert(args, builddir)
+        end
+        table.insert(args, "-y")
+        os.execv("xmake", args)
         os.exec("xmake build")
     end)
 task_end()

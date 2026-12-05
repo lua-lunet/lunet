@@ -2,7 +2,7 @@
 
 local record Artifact
    dir: string
-   name: string
+   names: {string}
 end
 
 local record ManifestEntry
@@ -22,17 +22,13 @@ local record M
 end
 
 local unix_artifacts: {Artifact} = {
-   { dir = "release-linux-amd64", name = "lunet-linux-amd64.tar.gz" },
-   { dir = "release-linux-arm64", name = "lunet-linux-arm64.tar.gz" },
-   { dir = "release-macos", name = "lunet-macos.tar.gz" },
-   { dir = "release-sdk-linux-amd64", name = "lunet-linux-amd64-sdk.tar.gz" },
-   { dir = "release-sdk-linux-arm64", name = "lunet-linux-arm64-sdk.tar.gz" },
-   { dir = "release-sdk-macos", name = "lunet-macos-sdk.tar.gz" },
+   { dir = "release-linux-amd64", names = { "lunet-linux-amd64.tar.gz", "lunet-linux-amd64-sdk.tar.gz" } },
+   { dir = "release-linux-arm64", names = { "lunet-linux-arm64.tar.gz", "lunet-linux-arm64-sdk.tar.gz" } },
+   { dir = "release-macos", names = { "lunet-macos.tar.gz", "lunet-macos-sdk.tar.gz" } },
 }
 
 local windows_artifacts: {Artifact} = {
-   { dir = "release-windows", name = "lunet-windows-amd64.zip" },
-   { dir = "release-sdk-windows", name = "lunet-windows-amd64-sdk.zip" },
+   { dir = "release-windows", names = { "lunet-windows-amd64.zip", "lunet-windows-amd64-sdk.zip" } },
 }
 
 local module_source = debug.getinfo(1, "S").source:sub(2)
@@ -117,25 +113,36 @@ local function file_size(path: string): integer
    return math.floor(size)
 end
 
-local function validate_artifact(root: string, artifact: Artifact): string, integer
+local function validate_artifacts(root: string, artifact: Artifact): {string}, {integer}
    local dir = root .. "/" .. artifact.dir
    local entries = lines(run("find " .. quote(dir) .. " -mindepth 1 -maxdepth 1 -print | sort"))
-   if #entries ~= 1 then
-      fail(artifact.dir .. " must contain exactly one entry, found " .. tostring(#entries))
-      return "", 0
+   if #entries ~= #artifact.names then
+      fail(artifact.dir .. " must contain exactly " .. tostring(#artifact.names) .. " entries, found " .. tostring(#entries))
+      return {}, {}
    end
-   local path = entries[1]
-   local name = path:match("([^/]+)$") or ""
-   if path_kind(path) ~= "f" or name ~= artifact.name then
-      fail(artifact.dir .. " must contain only regular file " .. artifact.name)
-      return "", 0
+   local expected: {string:boolean} = {}
+   for _, name in ipairs(artifact.names) do expected[name] = true end
+   local paths: {string} = {}
+   local sizes: {integer} = {}
+   for _, path in ipairs(entries) do
+      local name = path:match("([^/]+)$") or ""
+      if not expected[name] then
+         fail(artifact.dir .. " contains unexpected entry " .. name)
+         return {}, {}
+      end
+      if path_kind(path) ~= "f" then
+         fail(artifact.dir .. " contains non-regular entry " .. name)
+         return {}, {}
+      end
+      local size = file_size(path)
+      if size == 0 then
+         fail("zero-length asset: " .. path)
+         return {}, {}
+      end
+      paths[#paths + 1] = path
+      sizes[#sizes + 1] = size
    end
-   local size = file_size(path)
-   if size == 0 then
-      fail("zero-length asset: " .. path)
-      return "", 0
-   end
-   return path, size
+   return paths, sizes
 end
 
 local function sha256(path: string): string
@@ -160,10 +167,13 @@ local function stage(mode: string, artifacts_root: string, stage_dir: string, ch
 
    local manifest: {ManifestEntry} = {}
    for _, artifact in ipairs(artifacts) do
-      local source, size = validate_artifact(artifacts_root, artifact)
-      local destination = stage_dir .. "/" .. artifact.name
-      run("cp -- " .. quote(source) .. " " .. quote(destination))
-      manifest[#manifest + 1] = { name = artifact.name, size = size, digest = sha256(destination) }
+      local sources, sizes = validate_artifacts(artifacts_root, artifact)
+      for index, source in ipairs(sources) do
+         local name = source:match("([^/]+)$") or ""
+         local destination = stage_dir .. "/" .. name
+         run("cp -- " .. quote(source) .. " " .. quote(destination))
+         manifest[#manifest + 1] = { name = name, size = sizes[index], digest = sha256(destination) }
+      end
    end
 
    if mode == "stage-unix" then

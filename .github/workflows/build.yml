@@ -1,48 +1,23 @@
 name: Build
-#
-# AppVeyor checks are a FALSE ALARM. Ignore them.
-#
-# The "continuous-integration/appveyor/pr" and ".../branch" checks that appear
-# red on pull requests are not this workflow and are not a real signal. The
-# AppVeyor account was deleted before its jobs were removed, so the webhooks
-# are orphaned: they report failure without ever building anything, and there
-# is no account left to switch them off. Clearing them needs a repo deepclean
-# (or a recreate), which is deferred until closer to 1.0.0.
-#
-# They are deliberately excluded from the required status checks on main. The
-# GitHub Actions jobs below are the only build signal that counts.
-#
-# This is also documented in the release quality gate in AGENTS.md.
 
 on:
   push:
-    branches: [ main, xmake ]
-    tags: [ 'v*' ]
-    # A prose-only push (a README tweak, a docs page, release notes) used to
-    # re-run the whole four-OS matrix plus every QA leg, first on the branch and
-    # again on main. Nothing below reads markdown, so skip those pushes.
-    #
-    # This filter is deliberately on `push` ONLY. `pull_request` stays
-    # unfiltered on purpose: it is the trigger that reports the required status
-    # checks on main (ubuntu-latest, macos-latest, blacksmith-4vcpu-ubuntu-2404-arm,
-    # blacksmith-4vcpu-windows-2025, Embed scripts smoke, EasyMem QA,
-    # Lua QA (luacheck + C lint)). Filtering pull_request would leave those
-    # contexts "Expected" forever on a docs-only PR and make it unmergeable.
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
+    branches: [main, xmake]
+    tags: ['v*']
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
     inputs:
       ref:
         description: 'Branch or tag to build'
         required: false
         default: ''
-      targets:
-        description: 'Comma-separated targets to build (empty = all): linux-amd64, linux-arm64, macos, windows'
-        required: false
-        default: ''
+      full_path_host:
+        description: 'Host for QA, stress, embed, EasyMem/ASan and fuzz (auto uses LUNET_FULL_PATH_HOST or linux-amd64)'
+        required: true
+        default: auto
+        type: choice
+        options: [auto, linux-amd64, linux-arm64, macos, windows]
       run_fuzz:
         description: 'Run the heavy unseeded ASan fuzz leg (tag pushes run it automatically)'
         required: false
@@ -54,7 +29,7 @@ on:
         default: false
         type: boolean
       require_warm_caches:
-        description: 'Require exact Linux libsodium and Lua QA cache hits'
+        description: 'Require exact xmake, Lua QA, LuaLS and release-tree cache hits'
         required: false
         default: false
         type: boolean
@@ -62,1523 +37,1231 @@ on:
 permissions:
   contents: write
 
-# Cancel previous runs for the same branch WHATEVER event tapped it: the
-# group normalizes to the branch name for pull_request, push and dispatch
-# alike, so a manual dispatch on a branch that has a PR cancels the PR run
-# instead of doubling it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   detect-changes:
-    name: Detect documentation-only changes
+    name: Detect changes and resolve configuration
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      docs_only: ${{ steps.filter.outputs.docs_only }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: filter
-        shell: bash
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            base="${{ github.event.pull_request.base.sha }}"
-            head="${{ github.event.pull_request.head.sha }}"
-          elif [[ "${{ github.event_name }}" == "push" ]]; then
-            base="${{ github.event.before }}"
-            head="${{ github.sha }}"
-          else
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            base="$(git merge-base origin/main "$head" 2>/dev/null || true)"
-          fi
-          if [[ -z "$base" ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          mapfile -t files < <(git diff --name-only "$base" "$head")
-          docs_only=true
-          for file in "${files[@]}"; do
-            case "$file" in
-              docs/*|*.md|book.toml|.github/workflows/pages.yml|tooling/lib/check_docs_links.tl|tooling/lib/docs_artifacts.tl|tooling/lib/mdbook_mathblock.tl|tooling/lib/docs_tooling_spec.tl|bin/check_docs_links.lua|bin/docs_artifacts.lua|bin/mdbook_mathblock.lua|spec/docs_tooling_spec.lua) ;;
-              *) docs_only=false; break ;;
-            esac
-          done
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-
-  setup-matrix:
-    timeout-minutes: 20
-    name: Setup build matrix
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.set-matrix.outputs.matrix }}
-    steps:
-      - id: set-matrix
-        run: |
-          TARGETS="${{ github.event.inputs.targets }}"
-          # Full matrix definition (compact JSON for GitHub Actions output)
-          ALL='{"include":[{"os":"ubuntu-latest","arch":"amd64","platform":"linux","target_key":"linux-amd64"},{"os":"blacksmith-4vcpu-ubuntu-2404-arm","arch":"arm64","platform":"linux","target_key":"linux-arm64"},{"os":"macos-latest","arch":"arm64","platform":"macos","target_key":"macos"},{"os":"blacksmith-4vcpu-windows-2025","arch":"amd64","platform":"windows","target_key":"windows"}]}'
-          if [ -z "$TARGETS" ]; then
-            echo "matrix=$ALL" >> "$GITHUB_OUTPUT"
-          else
-            # Filter matrix entries based on targets (comma-separated)
-            FILTERED='{"include":['
-            FIRST=true
-            IFS=',' read -ra TARGET_LIST <<< "$TARGETS"
-            for target in "${TARGET_LIST[@]}"; do
-              target=$(echo "$target" | xargs)  # trim whitespace
-              case "$target" in
-                linux-amd64)
-                  ENTRY='{"os":"ubuntu-latest","arch":"amd64","platform":"linux","target_key":"linux-amd64"}'
-                  ;;
-                linux-arm64)
-                  ENTRY='{"os":"blacksmith-4vcpu-ubuntu-2404-arm","arch":"arm64","platform":"linux","target_key":"linux-arm64"}'
-                  ;;
-                macos)
-                  ENTRY='{"os":"macos-latest","arch":"arm64","platform":"macos","target_key":"macos"}'
-                  ;;
-                windows)
-                  ENTRY='{"os":"blacksmith-4vcpu-windows-2025","arch":"amd64","platform":"windows","target_key":"windows"}'
-                  ;;
-                *)
-                  echo "Unknown target: $target" >&2
-                  continue
-                  ;;
-              esac
-              if [ "$FIRST" = true ]; then
-                FILTERED="$FILTERED$ENTRY"
-                FIRST=false
-              else
-                FILTERED="$FILTERED,$ENTRY"
-              fi
-            done
-            FILTERED="$FILTERED]}"
-            echo "matrix=$FILTERED" >> "$GITHUB_OUTPUT"
-          fi
-
-  build:
-    timeout-minutes: 25
-    name: ${{ matrix.os }}
-    needs: [detect-changes, setup-matrix]
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
-
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-
-    - name: Prepare vcpkg binary cache
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
-
-    - name: Restore vcpkg binary cache
-      if: runner.os == 'Windows'
-      id: vcpkg-cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
-        restore-keys: |
-          windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-
-
-    - name: Install xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-
-    - name: Cache Lua QA rocks
-      id: lua-qa-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ~/.luarocks
-        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-
-    - name: Require warm Linux caches
-      if: runner.os == 'Linux' && inputs.require_warm_caches == true
-      env:
-        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-      run: |
-        test "$LUA_QA_CACHE_HIT" = "true"
-
-    - name: Install Dependencies (Linux)
-      if: runner.os == 'Linux'
-      run: bash contributing/deps/debian.sh --ci
-
-    - name: Install Dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        bash contributing/deps/macos.sh
-        echo "PKG_CONFIG_PATH=$(brew --prefix zlib)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mysql-client)/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
-
-    - name: Setup vcpkg (Windows)
-      if: runner.os == 'Windows'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
-      env:
-        VCPKG_DEFAULT_TRIPLET: x64-windows
-        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
-
-    - name: Install Dependencies (Windows)
-      if: runner.os == 'Windows'
-      id: vcpkg-deps
-      shell: pwsh
-      env:
-        VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
-      run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
-
-    - name: Save vcpkg binary cache
-      if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
-      with:
-        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-
-    - name: Configure (Unix)
-      if: runner.os != 'Windows'
-      run: xmake f -m release -y
-
-    - name: Configure (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        # Persist vcpkg/MSVC environment for later Windows steps; $env: alone
-        # only lasts for the current step, and the SDK verification invokes
-        # `cl` directly rather than through xmake.
-        "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> $env:GITHUB_ENV
-        "VCPKG_DEFAULT_TRIPLET=x64-windows" >> $env:GITHUB_ENV
-        "CL=/MP" >> $env:GITHUB_ENV
-        "CI=true" >> $env:GITHUB_ENV
-        xmake f -m release -y
-
-    - name: Build (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        xmake build
-        xmake build lunet-static
-        xmake build sdk-api-test
-        xmake build lunet-sqlite3
-        xmake build lunet-httpc
-        xmake build lunet-postgres
-        xmake build lunet-mysql
-
-    - name: Build (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        xmake build
-        xmake build lunet-static
-        xmake build sdk-api-test
-        xmake build lunet-sqlite3
-        xmake build lunet-httpc
-        xmake build lunet-postgres
-        xmake build lunet-mysql
-
-    - name: Hardening verification (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: xmake verify-hardening
-
-    - name: Hardening verification (Unix)
-      if: runner.os != 'Windows'
-      run: xmake verify-hardening
-
-    # Rust ext modules (lnt_shared, jsonic): built on every platform. The
-    # anonymous shared region is a page-file-backed section on Windows
-    # (CreateFileMappingA/MapViewOfFile), and the Lua loaders resolve the
-    # .dll cdylib names (no "lib" prefix) — the same rule as paxe/crypto.
-    - name: Setup Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache lnt_shared artifacts
-      uses: Swatinem/rust-cache@v2
-      with:
-        shared-key: ${{ runner.os }}-lnt-shared-release-debug-${{ hashFiles('ext/lnt_shared/Cargo.toml', 'ext/lnt_shared/Cargo.lock') }}
-        workspaces: |
-          ext/lnt_shared -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST"
-
-    - name: Cache jsonic artifacts
-      uses: Swatinem/rust-cache@v2
-      with:
-        shared-key: ${{ runner.os }}-jsonic-release-debug-${{ hashFiles('ext/jsonic/Cargo.toml', 'ext/jsonic/Cargo.lock') }}
-        workspaces: |
-          ext/jsonic -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST"
-
-    - name: Build Rust ext modules
-      shell: bash
-      run: |
-        set -euo pipefail
-        cargo build --release --manifest-path ext/lnt_shared/Cargo.toml
-        cargo build --release --manifest-path ext/jsonic/Cargo.toml
-
-    # The crates' own suites exercise the platform-specific mapping code on
-    # every OS that will ship it.
-    - name: Test Rust ext modules
-      shell: bash
-      run: |
-        set -euo pipefail
-        cargo test --manifest-path ext/lnt_shared/Cargo.toml
-        cargo test --manifest-path ext/jsonic/Cargo.toml
-
-    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib,
-    # built on every platform. libsodium is consumed exactly like the C
-    # drivers' OS libraries: pkg-config on Unix (Homebrew keg prefixes
-    # included), the vcpkg tree on Windows, via the crate's build.rs. No
-    # version pins, no source builds, no static-archive ceremony.
-    - name: Cache crypto artifacts
-      uses: Swatinem/rust-cache@v2
-      with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml', 'ext/crypto/build.rs') }}
-        workspaces: ext/crypto -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG"
-
-    - name: Build crypto Rust crate
-      working-directory: ext/crypto
-      run: cargo build --release --offline --locked
-
-    # The crate's FFI known-answer tests: stop the job on a wrong
-    # primitive before a bad cdylib is packaged. On Windows the test
-    # binary loads sodium.dll, so the vcpkg bin dir goes on PATH.
-    - name: Test crypto Rust crate
-      working-directory: ext/crypto
-      shell: bash
-      run: |
-        set -euo pipefail
-        if [ "${{ runner.os }}" = "Windows" ]; then
-          export PATH="$VCPKG_ROOT/installed/${VCPKG_DEFAULT_TRIPLET:-x64-windows}/bin:$PATH"
-        fi
-        cargo test --offline --locked
-
-    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
-    # prefix on Windows).
-    - name: Verify crypto cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
-          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
-          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "crypto cdylib OK: $ART"
-
-    - name: Cache PAXE target
-      uses: actions/cache@v4
-      with:
-        path: ext/paxe/target
-        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml') }}
-        restore-keys: |
-          ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-
-
-    # PAXE (ext/paxe): the C ABI cdylib. The protocol core is a cargo git
-    # dependency pinned to a released tag (ext/paxe/Cargo.toml), with the
-    # commit locked in ext/paxe/Cargo.lock. The public upstream repo is a
-    # git fetch on first build, so the offline flags do not apply here.
-    #
-    # The three-platform claim is tested here, not asserted — this step runs
-    # on Windows too, unlike the ext modules above. ext/paxe/
-    # rust-toolchain.toml pins the toolchain and rustup auto-installs the
-    # pinned version on first use. Cargo must run with ext/paxe as the
-    # working directory: rustup resolves rust-toolchain.toml from the cwd,
-    # not from --manifest-path.
-    - name: Build PAXE Rust crate
-      working-directory: ext/paxe
-      run: cargo build --release --locked
-
-    # This crate's tests — the FFI boundary ones — run here, after the
-    # toolchain and dependencies are in place and before the artefact is
-    # verified, so a failure stops the job before a bad cdylib is packaged.
-    # Same working-directory requirement as the build step above (rustup
-    # resolves rust-toolchain.toml from the cwd).
-    #
-    # SCOPE, stated plainly: the protocol tests and the known-answer
-    # vectors — the primary defence against a wrong wire format — live in
-    # paxe-core and run in ITS suite, not here (a re-pin of the tag is a
-    # reviewed, locally re-runnable `xmake vendor-paxe` commit).
-    # The Lua-side spec still exercises the real cdylib on every run.
-    - name: Test PAXE Rust crate
-      working-directory: ext/paxe
-      run: cargo test --locked
-
-    # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
-    # confirm the artefact under the expected per-platform name rather than
-    # assuming it.
-    - name: Verify PAXE cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/paxe/target/release/lunet_paxe.dll ;;
-          macOS)   ART=ext/paxe/target/release/liblunet_paxe.dylib ;;
-          *)       ART=ext/paxe/target/release/liblunet_paxe.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "PAXE cdylib OK: $ART"
-
-    # Same per-platform cdylib naming rule as paxe/crypto (.dll, no "lib"
-    # prefix on Windows).
-    - name: Verify lnt_shared/jsonic cdylib artefacts
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) LNT=ext/lnt_shared/target/release/lnt_shared.dll; JSN=ext/jsonic/target/release/lunet_jsonic.dll ;;
-          macOS)   LNT=ext/lnt_shared/target/release/liblnt_shared.dylib; JSN=ext/jsonic/target/release/liblunet_jsonic.dylib ;;
-          *)       LNT=ext/lnt_shared/target/release/liblnt_shared.so; JSN=ext/jsonic/target/release/liblunet_jsonic.so ;;
-        esac
-        for ART in "$LNT" "$JSN"; do
-          if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        done
-        echo "lnt_shared/jsonic cdylibs OK: $LNT $JSN"
-
-    # Run the busted suite in CI — it previously ran nowhere, which is why
-    # spec rot stayed invisible for months. `xmake test` = check-types ->
-    # build the C drivers -> build the Rust cdylibs (build-paxe,
-    # build-crypto) -> busted, and fails on ANY pending test unless
-    # LUNET_ALLOW_PENDING=1 (local escape hatch only). The toolchain,
-    # libcurl dev headers and a LuaJIT/5.1-tree busted are already installed
-    # in this job by contributing/deps/debian.sh --ci (which execs
-    # qa-luarocks.sh). One OS job proves the gate; macOS/Windows coverage
-    # is a follow-up.
-    #
-    # The gate hard-builds the Rust cdylibs itself (paxe, crypto,
-    # lnt_shared, jsonic on Unix), so this step does not depend on the
-    # Rust steps above for the suite to pass (cargo rebuilds are no-ops
-    # there); those steps still run first on every leg because the release
-    # archives package the cdylibs.
-    - name: Lua test suite
-      if: matrix.os == 'ubuntu-latest'
-      run: xmake test
-
-    - name: C SDK lifecycle test (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        SDK_API_TEST=$(find build -type f -name sdk-api-test | head -n 1)
-        if [ -z "$SDK_API_TEST" ]; then echo "sdk-api-test not found" >&2; exit 1; fi
-        if command -v gtimeout &>/dev/null; then TMO=gtimeout; else TMO=timeout; fi
-        $TMO 10 "$SDK_API_TEST"
-
-    - name: C SDK lifecycle test (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $test = Get-ChildItem -Path build -Recurse -Filter "sdk-api-test.exe" | Select-Object -First 1
-        if (-not $test) { throw "sdk-api-test.exe not found" }
-        & $test.FullName
-        if ($LASTEXITCODE -ne 0) { throw "sdk-api-test failed" }
-
-    - name: Examples compile check (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        LUNET_BIN=$(find build -name 'lunet-run' -type f | head -1)
-        "$LUNET_BIN" test/ci_examples_compile.lua
-
-    - name: Examples compile check (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $lunet = Get-ChildItem -Path build -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
-        if (-not $lunet) { throw "lunet-run.exe not found" }
-        & $lunet.FullName test/ci_examples_compile.lua
-
-    - name: SQLite3 example smoke (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        LUNET_BIN=$(find build -name 'lunet-run' -type f | head -1)
-        "$LUNET_BIN" examples/03_db_sqlite3.lua
-
-    - name: SQLite3 example smoke (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $lunet = Get-ChildItem -Path build -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
-        if (-not $lunet) { throw "lunet-run.exe not found" }
-        & $lunet.FullName examples/03_db_sqlite3.lua
-
-    - name: httpc HEAD smoke (Unix)
-      if: runner.os != 'Windows'
-      timeout-minutes: 5
-      run: |
-        LUNET_BIN=$(find build -name 'lunet-run' -type f | head -1)
-        "$LUNET_BIN" test/smoke_httpc_head.lua
-
-    - name: httpc HEAD smoke (Windows)
-      if: runner.os == 'Windows'
-      timeout-minutes: 5
-      shell: pwsh
-      run: |
-        $lunet = Get-ChildItem -Path build -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
-        if (-not $lunet) { throw "lunet-run.exe not found" }
-        & $lunet.FullName test/smoke_httpc_head.lua
-
-    # PAXE example smoke: the old C-module smoke steps were retired with the
-    # C implementation. The Rust crate's own suite ran above; the Lua-side
-    # behavioural suite (spec/paxe_spec.lua) runs under `xmake test` on Linux,
-    # and examples/06/07 stay runnable locally (xmake build-paxe first).
-
-    - name: Package release archive (Linux)
-      if: matrix.platform == 'linux'
-      run: |
-        set -euo pipefail
-        DIST_DIR="$(mktemp -d)"
-        mkdir -p "$DIST_DIR/lunet"
-        cp "$(find build -type f -name 'lunet-run' | head -n 1)" "$DIST_DIR/lunet-run"
-        cp "$(find build -type f -name 'lunet.so' | head -n 1)" "$DIST_DIR/lunet.so"
-        while IFS= read -r mod; do
-          cp "$mod" "$DIST_DIR/lunet/"
-        done < <(find build -type f -path '*/lunet/*.so')
-        # Rust ext modules: each Lua loader resolves its compiled
-        # library relative to its own directory, so co-locate loaders and
-        # cdylibs under lunet/.
-        cp ext/lnt_shared/lnt_shared.lua "$DIST_DIR/lunet/"
-        cp ext/lnt_shared/target/release/liblnt_shared.so "$DIST_DIR/lunet/"
-        cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
-        cp ext/jsonic/target/release/liblunet_jsonic.so "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
-        # dependency is self-contained Rust, so the archive stays
-        # self-contained with no system crypto library.
-        cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
-        cp ext/paxe/target/release/liblunet_paxe.so "$DIST_DIR/lunet/"
-        # liblunet_crypto: the libsodium-primitives cdylib behind
-        # lunet.security (links the system libsodium like any other OS
-        # library). The security.lua loader is copied below.
-        cp ext/crypto/target/release/liblunet_crypto.so "$DIST_DIR/lunet/"
-        # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
-        # path-keyed handle cache (the binary registers as lunet.sqlite3core).
-        cp ext/sqlite3/sqlite3.lua "$DIST_DIR/lunet/"
-        # Pure-Lua HTTP extension modules: lunet.http (framing + responses
-        # + opt-in CORS), lunet.http_context (per-request context) and
-        # lunet.http_router (routes + middleware).
-        cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
-        cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
-        # and lunet.jsonic (no binary of its own).
-        cp ext/security/security.lua "$DIST_DIR/lunet/"
-        # DB transaction wrappers: one per driver, deliberately not shared.
-        cp ext/postgres/postgres_tx.lua ext/mysql/mysql_tx.lua "$DIST_DIR/lunet/"
-        # Documentation: copy every docs/*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only,
-        # maintainer-only, and website-only docs.
-        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md index.md index-CN.md SUMMARY.md "
-        for doc in docs/*.md; do
-          base="$(basename "$doc")"
-          case "$DOC_EXCLUDES" in
-            *" $base "*) continue ;;
-          esac
-          cp "$doc" "$DIST_DIR/"
-        done
-        # LuaCATS type annotations
-        cp -R types "$DIST_DIR/"
-        tar -C "$DIST_DIR" -czf "lunet-linux-${{ matrix.arch }}.tar.gz" .
-
-    - name: Package release archive (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        set -euo pipefail
-        DIST_DIR="$(mktemp -d)"
-        mkdir -p "$DIST_DIR/lunet"
-        cp "$(find build -type f -name 'lunet-run' | head -n 1)" "$DIST_DIR/lunet-run"
-        cp "$(find build -type f -name 'lunet.so' | head -n 1)" "$DIST_DIR/lunet.so"
-        while IFS= read -r mod; do
-          cp "$mod" "$DIST_DIR/lunet/"
-        done < <(find build -type f -path '*/lunet/*.so')
-        # Rust ext modules: each Lua loader resolves its compiled
-        # library relative to its own directory, so co-locate loaders and
-        # cdylibs under lunet/.
-        cp ext/lnt_shared/lnt_shared.lua "$DIST_DIR/lunet/"
-        cp ext/lnt_shared/target/release/liblnt_shared.dylib "$DIST_DIR/lunet/"
-        cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
-        cp ext/jsonic/target/release/liblunet_jsonic.dylib "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
-        # dependency is self-contained Rust, so the archive stays
-        # self-contained with no system crypto library.
-        cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
-        cp ext/paxe/target/release/liblunet_paxe.dylib "$DIST_DIR/lunet/"
-        # liblunet_crypto: the libsodium-primitives cdylib behind
-        # lunet.security (links the system libsodium like any other OS
-        # library). The security.lua loader is copied below.
-        cp ext/crypto/target/release/liblunet_crypto.dylib "$DIST_DIR/lunet/"
-        # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
-        # path-keyed handle cache (the binary registers as lunet.sqlite3core).
-        cp ext/sqlite3/sqlite3.lua "$DIST_DIR/lunet/"
-        # Pure-Lua HTTP extension modules: lunet.http (framing + responses
-        # + opt-in CORS), lunet.http_context (per-request context) and
-        # lunet.http_router (routes + middleware).
-        cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
-        cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
-        # and lunet.jsonic (no binary of its own).
-        cp ext/security/security.lua "$DIST_DIR/lunet/"
-        # DB transaction wrappers: one per driver, deliberately not shared.
-        cp ext/postgres/postgres_tx.lua ext/mysql/mysql_tx.lua "$DIST_DIR/lunet/"
-        # Documentation: copy every docs/*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only,
-        # maintainer-only, and website-only docs.
-        DOC_EXCLUDES=" CONTRIBUTING-INTERNALS.md CONTRIBUTING-INTERNALS-CN.md BADGES.md BADGES-CN.md EASY_MEMORY_REPORT.md EASY_MEMORY_REPORT-CN.md WORKFLOW.md WORKFLOW-CN.md XMAKE_INTEGRATION.md XMAKE_INTEGRATION-CN.md index.md index-CN.md SUMMARY.md "
-        for doc in docs/*.md; do
-          base="$(basename "$doc")"
-          case "$DOC_EXCLUDES" in
-            *" $base "*) continue ;;
-          esac
-          cp "$doc" "$DIST_DIR/"
-        done
-        # LuaCATS type annotations
-        cp -R types "$DIST_DIR/"
-        tar -C "$DIST_DIR" -czf lunet-macos.tar.gz .
-
-    - name: Package release SDK (Linux)
-      if: matrix.platform == 'linux'
-      run: |
-        set -euo pipefail
-        SDK_DIR="$(mktemp -d)"
-        mkdir -p "$SDK_DIR/bin" "$SDK_DIR/examples/sdk_embed/app" "$SDK_DIR/include" "$SDK_DIR/lib"
-        cp "$(find build -type f -name 'liblunet-static.a' | head -n 1)" "$SDK_DIR/lib/liblunet-static.a"
-        cp include/lunet.h include/lunet_exports.h "$SDK_DIR/include/"
-        cp bin/generate_embed_scripts.lua "$SDK_DIR/bin/"
-        cp examples/sdk_embed/main.c "$SDK_DIR/examples/sdk_embed/"
-        cp examples/sdk_embed/app/main.lua "$SDK_DIR/examples/sdk_embed/app/"
-        cp docs/EMBEDDING.md "$SDK_DIR/README.md"
-        cp docs/EMBEDDING-CN.md "$SDK_DIR/README-CN.md"
-        cp LICENSE "$SDK_DIR/"
-        tar -C "$SDK_DIR" -czf "lunet-linux-${{ matrix.arch }}-sdk.tar.gz" .
-
-    - name: Package release SDK (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        set -euo pipefail
-        SDK_DIR="$(mktemp -d)"
-        mkdir -p "$SDK_DIR/bin" "$SDK_DIR/examples/sdk_embed/app" "$SDK_DIR/include" "$SDK_DIR/lib"
-        cp "$(find build -type f -name 'liblunet-static.a' | head -n 1)" "$SDK_DIR/lib/liblunet-static.a"
-        cp include/lunet.h include/lunet_exports.h "$SDK_DIR/include/"
-        cp bin/generate_embed_scripts.lua "$SDK_DIR/bin/"
-        cp examples/sdk_embed/main.c "$SDK_DIR/examples/sdk_embed/"
-        cp examples/sdk_embed/app/main.lua "$SDK_DIR/examples/sdk_embed/app/"
-        cp docs/EMBEDDING.md "$SDK_DIR/README.md"
-        cp docs/EMBEDDING-CN.md "$SDK_DIR/README-CN.md"
-        cp LICENSE "$SDK_DIR/"
-        tar -C "$SDK_DIR" -czf lunet-macos-sdk.tar.gz .
-
-    - name: Package release archive (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = "Stop"
-        $dist = Join-Path $env:RUNNER_TEMP ("lunet-dist-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
-        New-Item -ItemType Directory -Path (Join-Path $dist "lunet") -Force | Out-Null
-        Copy-Item (Get-ChildItem -Path build -Recurse -Filter lunet-run.exe | Select-Object -First 1).FullName (Join-Path $dist "lunet-run.exe")
-        Copy-Item (Get-ChildItem -Path build -Recurse -Filter lunet.dll | Select-Object -First 1).FullName (Join-Path $dist "lunet.dll")
-        Get-ChildItem -Path build -Recurse -Filter *.dll | Where-Object { $_.FullName -match '\\lunet\\' } | ForEach-Object {
-          Copy-Item $_.FullName (Join-Path $dist "lunet")
-        }
-        # lnt_shared: the shared-dictionary cdylib plus its Lua loader
-        # (page-file-backed section on Windows, same region format).
-        Copy-Item ext\lnt_shared\lnt_shared.lua (Join-Path $dist "lunet")
-        Copy-Item ext\lnt_shared\target\release\lnt_shared.dll (Join-Path $dist "lunet")
-        # lunet.jsonic: the JSON decoder cdylib plus its Lua loader and the
-        # dkjson encoder it wraps.
-        Copy-Item ext\jsonic\jsonic.lua, ext\jsonic\dkjson-encode-v2.10.lua (Join-Path $dist "lunet")
-        Copy-Item ext\jsonic\target\release\lunet_jsonic.dll (Join-Path $dist "lunet")
-        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
-        # dependency is self-contained Rust, so the archive stays
-        # self-contained with no system crypto library.
-        Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
-        Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
-        # liblunet_crypto: the libsodium-primitives cdylib behind
-        # lunet.security (links the system libsodium like any other OS
-        # library). The security.lua loader is copied below.
-        Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
-        # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
-        # path-keyed handle cache (the binary registers as lunet.sqlite3core).
-        Copy-Item ext\sqlite3\sqlite3.lua (Join-Path $dist "lunet")
-        # Pure-Lua HTTP extension modules: lunet.http (framing + responses
-        # + opt-in CORS), lunet.http_context (per-request context) and
-        # lunet.http_router (routes + middleware).
-        Copy-Item ext\http\http.lua, ext\http\http_context.lua, ext\http\http_caps.lua (Join-Path $dist "lunet")
-        Copy-Item ext\http\router.lua (Join-Path $dist "lunet\http_router.lua")
-        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
-        # and lunet.jsonic (no binary of its own).
-        Copy-Item ext\security\security.lua (Join-Path $dist "lunet")
-        # DB transaction wrappers: one per driver, deliberately not shared.
-        Copy-Item ext\postgres\postgres_tx.lua, ext\mysql\mysql_tx.lua (Join-Path $dist "lunet")
-        # Documentation: copy every docs\*.md (and its -CN.md counterpart)
-        # into the archive by default, excluding internal-only,
-        # maintainer-only, and website-only docs.
-        $DocExcludes = @("CONTRIBUTING-INTERNALS.md", "CONTRIBUTING-INTERNALS-CN.md", "BADGES.md", "BADGES-CN.md", "EASY_MEMORY_REPORT.md", "EASY_MEMORY_REPORT-CN.md", "WORKFLOW.md", "WORKFLOW-CN.md", "XMAKE_INTEGRATION.md", "XMAKE_INTEGRATION-CN.md", "index.md", "index-CN.md", "SUMMARY.md")
-        Get-ChildItem -Path docs -Filter *.md | Where-Object { $DocExcludes -notcontains $_.Name } | ForEach-Object {
-          Copy-Item $_.FullName $dist
-        }
-        # LuaCATS type annotations
-        Copy-Item -Recurse types (Join-Path $dist "types")
-        Compress-Archive -Path (Join-Path $dist "*") -DestinationPath lunet-windows-amd64.zip -Force
-
-    - name: Package release SDK (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = "Stop"
-        $sdk = Join-Path $env:RUNNER_TEMP ("lunet-sdk-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
-        New-Item -ItemType Directory -Path (Join-Path $sdk "bin"), (Join-Path $sdk "examples\sdk_embed\app"), (Join-Path $sdk "include"), (Join-Path $sdk "lib") -Force | Out-Null
-        Copy-Item (Get-ChildItem -Path build -Recurse -Filter lunet-static.lib | Select-Object -First 1).FullName (Join-Path $sdk "lib\lunet-static.lib")
-        Copy-Item include\lunet.h, include\lunet_exports.h (Join-Path $sdk "include")
-        Copy-Item bin\generate_embed_scripts.lua (Join-Path $sdk "bin")
-        Copy-Item examples\sdk_embed\main.c (Join-Path $sdk "examples\sdk_embed")
-        Copy-Item examples\sdk_embed\app\main.lua (Join-Path $sdk "examples\sdk_embed\app")
-        Copy-Item docs\EMBEDDING.md (Join-Path $sdk "README.md")
-        Copy-Item docs\EMBEDDING-CN.md (Join-Path $sdk "README-CN.md")
-        Copy-Item LICENSE $sdk
-        Compress-Archive -Path (Join-Path $sdk "*") -DestinationPath lunet-windows-amd64-sdk.zip -Force
-
-    # Guard against shipping a broken archive: extract the just-built tarball
-    # and exercise the Rust ext modules through the packaged binary, using
-    # exactly the layout downstream apps will consume.
-    - name: Verify packaged ext modules (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        set -euo pipefail
-        if [ "${{ matrix.platform }}" = "linux" ]; then
-          ARCHIVE="lunet-linux-${{ matrix.arch }}.tar.gz"
-        else
-          ARCHIVE=lunet-macos.tar.gz
-        fi
-        VERIFY_DIR="$(mktemp -d)"
-        tar -C "$VERIFY_DIR" -xzf "$ARCHIVE"
-        cat > "$VERIFY_DIR/verify_ext.lua" <<LUA
-        package.path = "$VERIFY_DIR/?.lua;" .. package.path
-        local lnt = require("lunet.lnt_shared")
-        local store = lnt.store("verify", 256 * 1024)
-        assert(store:set("k", "v"))
-        assert(store:get("k") == "v")
-        local json = require("lunet.jsonic")
-        local v = json.decode('{"a":1,"s":"ok"}')
-        assert(v.a == 1 and v.s == "ok")
-        assert(json.encode({ a = 1 }, { keyorder = { "a" } }) == '{"a":1}')
-        local paxe = require("lunet.paxe")
-        assert(paxe.init())
-        assert(paxe.set_local_id(1))
-        assert(paxe.keystore_set(2, 0, string.rep("\x42", 32)))
-        local msg = "archive check"
-        local frame = assert(paxe.seal(msg, 2, 100))
-        assert(#frame == #msg + paxe.OVERHEAD_STANDARD)
-        local s = paxe.stats()
-        assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
-        paxe.shutdown()
-        -- lunet.security: known-answer vectors, straight from the archive.
-        local security = require("lunet.security")
-        local function hex(str)
-          return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
-        end
-        assert(hex(security.sha256("abc")) ==
-          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
-          "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
-        LUA
-        "$VERIFY_DIR/lunet-run" "$VERIFY_DIR/verify_ext.lua"
-        # The archive must also carry the PAXE protocol/integration doc (it
-        # lives under docs/ precisely so the default-copy rule bundles it).
-        # Herestring, not a pipe: grep -q closing a pipeline early SIGPIPEs
-        # tar, and pipefail would then fail the step on a successful match.
-        ARCHIVE_LIST="$(tar -tzf "$ARCHIVE")"
-        grep -q '^./PAXE.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./PAXE-CN.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./CRYPTO_SECURITY.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./CRYPTO_SECURITY-CN.md$' <<<"$ARCHIVE_LIST"
-        echo "VERIFY OK: PAXE.md, PAXE-CN.md, CRYPTO_SECURITY.md and CRYPTO_SECURITY-CN.md are bundled"
-
-    # Windows twin of the verify above: extract the just-built zip and
-    # exercise every Rust ext module through the packaged binary, using
-    # exactly the layout downstream apps will consume. This step did not
-    # exist when the v0.18.2 Windows zip shipped without jsonic, lnt_shared,
-    # dkjson and http_caps — archive parity is now asserted, not assumed.
-    - name: Verify packaged ext modules (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = "Stop"
-        $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
-        Expand-Archive -Path lunet-windows-amd64.zip -DestinationPath $verify -Force
-        # lunet_crypto.dll imports sodium.dll (vcpkg libsodium); the
-        # archive does not bundle it, so the vcpkg bin dir goes on PATH.
-        $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
-        # Archive-membership guard: everything the other platforms ship.
-        $required = @(
-          "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",
-          "lunet\jsonic.lua", "lunet\dkjson-encode-v2.10.lua", "lunet\lunet_jsonic.dll",
-          "lunet\paxe.lua", "lunet\lunet_paxe.dll",
-          "lunet\security.lua", "lunet\lunet_crypto.dll",
-          "lunet\http.lua", "lunet\http_context.lua", "lunet\http_router.lua", "lunet\http_caps.lua",
-          "PAXE.md", "PAXE-CN.md", "CRYPTO_SECURITY.md", "CRYPTO_SECURITY-CN.md"
-        )
-        foreach ($f in $required) {
-          if (-not (Test-Path (Join-Path $verify $f))) { throw "archive is missing $f" }
-        }
-        # The Lua body is written with a single-quoted here-string so pwsh
-        # passes backslashes through untouched.
-        $lua = @'
-        -- Locate the extraction directory from this script's own path; the
-        -- backslash-built package.path below is deliberate: a Windows consumer's
-        -- package.path typically carries backslashes, and the module loaders must
-        -- survive that (they split on both separators).
-        local dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\][^/\\]+$")
-        assert(dir and dir ~= "", "cannot determine verify dir")
-        package.path = dir .. "\\?.lua;" .. package.path
-        local lnt = require("lunet.lnt_shared")
-        local store = lnt.store("verify", 256 * 1024)
-        assert(store:set("k", "v"))
-        assert(store:get("k") == "v")
-        local json = require("lunet.jsonic")
-        local v = json.decode('{"a":1,"s":"ok"}')
-        assert(v.a == 1 and v.s == "ok")
-        assert(json.encode({ a = 1 }, { keyorder = { "a" } }) == '{"a":1}')
-        local paxe = require("lunet.paxe")
-        assert(paxe.init())
-        assert(paxe.set_local_id(1))
-        assert(paxe.keystore_set(2, 0, string.rep("\x42", 32)))
-        local msg = "archive check"
-        local frame = assert(paxe.seal(msg, 2, 100))
-        assert(#frame == #msg + paxe.OVERHEAD_STANDARD)
-        local s = paxe.stats()
-        assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
-        paxe.shutdown()
-        -- lunet.security: known-answer vectors, straight from the archive.
-        local security = require("lunet.security")
-        local function hex(str)
-          return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
-        end
-        assert(hex(security.sha256("abc")) ==
-          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
-          "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
-        '@
-        $luaPath = Join-Path $verify "verify_ext.lua"
-        Set-Content -Path $luaPath -Value $lua -Encoding ASCII
-        $lunet = Get-ChildItem -Path $verify -Filter "lunet-run.exe" | Select-Object -First 1
-        if (-not $lunet) { throw "lunet-run.exe not found in archive" }
-        & $lunet.FullName $luaPath
-        if ($LASTEXITCODE -ne 0) { throw "verify_ext.lua failed (exit $LASTEXITCODE)" }
-        Write-Host "VERIFY OK: Windows archive carries the full lunet/ module set"
-
-    # Keep these steps byte-identical to the documented commands in
-    # docs/EMBEDDING.md so CI verifies exactly what users are told to run.
-    - name: Verify packaged SDK (Linux)
-      if: matrix.platform == 'linux'
-      run: |
-        set -euo pipefail
-        VERIFY_DIR="$(mktemp -d)"
-        tar -C "$VERIFY_DIR" -xzf "lunet-linux-${{ matrix.arch }}-sdk.tar.gz"
-        (
-          cd "$VERIFY_DIR"
-          mkdir generated
-          LUNET_EMBED_SOURCE=examples/sdk_embed/app \
-          LUNET_EMBED_OUTPUT=generated/lunet_embed_scripts_blob.h \
-          LUNET_EMBED_PROJECT_ROOT="$VERIFY_DIR" \
-          xmake lua bin/generate_embed_scripts.lua
-          cc -std=c99 -Iinclude -Igenerated \
-            $(pkg-config --cflags luajit libuv zlib) \
-            examples/sdk_embed/main.c lib/liblunet-static.a \
-            $(pkg-config --libs luajit libuv zlib) -pthread -ldl -lm \
-            -o sdk-embedded-app
-          timeout 10 ./sdk-embedded-app
-        )
-
-    - name: Verify packaged SDK (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        set -euo pipefail
-        VERIFY_DIR="$(mktemp -d)"
-        tar -C "$VERIFY_DIR" -xzf lunet-macos-sdk.tar.gz
-        (
-          cd "$VERIFY_DIR"
-          mkdir generated
-          LUNET_EMBED_SOURCE=examples/sdk_embed/app \
-          LUNET_EMBED_OUTPUT=generated/lunet_embed_scripts_blob.h \
-          LUNET_EMBED_PROJECT_ROOT="$VERIFY_DIR" \
-          xmake lua bin/generate_embed_scripts.lua
-          cc -std=c99 -Iinclude -Igenerated \
-            $(pkg-config --cflags luajit libuv zlib) \
-            examples/sdk_embed/main.c lib/liblunet-static.a \
-            $(pkg-config --libs luajit libuv zlib) -o sdk-embedded-app
-          if command -v gtimeout &>/dev/null; then TMO=gtimeout; else TMO=timeout; fi
-          $TMO 10 ./sdk-embedded-app
-        )
-
-    - name: Verify packaged SDK (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $ErrorActionPreference = "Stop"
-        $verify = Join-Path $env:RUNNER_TEMP ("lunet-sdk-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
-        Expand-Archive -Path lunet-windows-amd64-sdk.zip -DestinationPath $verify -Force
-        Push-Location $verify
-        try {
-          New-Item -ItemType Directory generated | Out-Null
-          $env:LUNET_EMBED_SOURCE = "examples\\sdk_embed\\app"
-          $env:LUNET_EMBED_OUTPUT = "generated\\lunet_embed_scripts_blob.h"
-          $env:LUNET_EMBED_PROJECT_ROOT = $verify
-          xmake lua bin\generate_embed_scripts.lua
-          if ($LASTEXITCODE -ne 0) { throw "SDK blob generation failed" }
-          # The blacksmith Windows runner has MSVC installed but does not put
-          # `cl` on PATH, and the Windows SDK include paths are not set either.
-          # Locate VS installation and invoke cl via vcvarsall.bat so INCLUDE/LIB
-          # are populated with Windows SDK headers (ucrt, um) and library paths.
-          $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vsInstall) { throw "Visual Studio installation not found" }
-          $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvarsall.bat"
-          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found at $vcvars" }
-          # Build the cl command line as a single string for cmd /c.
-          # The vcvarsall.bat x64 call sets up INCLUDE/LIB for Windows SDK + CRT.
-          # Build the cl command line for cmd /c: call vcvarsall then cl.
-          # No leading '&' — that is PowerShell's call operator, not for cmd.
-          $clCmd = '"' + $vcvars + '" x64 && cl /nologo /std:c11 /MD /I include /I generated /I "' + $env:VCPKG_ROOT + '\installed\x64-windows\include" examples\sdk_embed\main.c lib\lunet-static.lib /link /LIBPATH:"' + $env:VCPKG_ROOT + '\installed\x64-windows\lib" lua51.lib uv.lib libz.lib Synchronization.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib advapi32.lib user32.lib shell32.lib ole32.lib dbghelp.lib /OUT:sdk-embedded-app.exe'
-          Write-Host "Invoking cl via vcvarsall..."
-          $result = cmd /c $clCmd
-          if ($LASTEXITCODE -ne 0) { throw "SDK example compile failed (exit $LASTEXITCODE)" }
-          # /MD plus the dynamic vcpkg triplet means the exe loads lua51.dll,
-          # uv.dll and libz.dll at runtime. They live in vcpkg's bin, not in
-          # the SDK archive, so without this the process dies before main()
-          # with STATUS_DLL_NOT_FOUND (0xC0000135) and prints nothing at all.
-          $env:PATH = "$env:VCPKG_ROOT\installed\x64-windows\bin;$env:PATH"
-          & .\sdk-embedded-app.exe
-          $appExit = $LASTEXITCODE
-          if ($appExit -ne 0) {
-            # Report the code: a bare "execution failed" with no stdout is
-            # indistinguishable from a loader failure, which cost a CI cycle.
-            throw ("SDK example execution failed (exit code {0} / 0x{1:X8})" -f $appExit, $appExit)
-          }
-        } finally {
-          Pop-Location
-        }
-
-    - name: Upload artifact (Linux)
-      if: matrix.platform == 'linux'
-      uses: actions/upload-artifact@v4
-      with:
-        name: lunet-linux-${{ matrix.arch }}
-        path: |
-          build/**/lunet-run
-          build/**/lunet.so
-          build/**/lunet/*.so
-
-    - name: Upload artifact (macOS)
-      if: runner.os == 'macOS'
-      uses: actions/upload-artifact@v4
-      with:
-        name: lunet-macos
-        path: |
-          build/**/lunet-run
-          build/**/lunet.so
-          build/**/lunet/*.so
-
-    - name: Upload artifact (Windows)
-      if: runner.os == 'Windows'
-      uses: actions/upload-artifact@v4
-      with:
-        name: lunet-windows-amd64
-        path: |
-          build/**/lunet-run.exe
-          build/**/lunet.dll
-          build/**/lunet/*.dll
-
-    - name: Upload release archive (Linux)
-      if: matrix.platform == 'linux'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-linux-${{ matrix.arch }}
-        path: lunet-linux-${{ matrix.arch }}.tar.gz
-
-    - name: Upload release archive (macOS)
-      if: runner.os == 'macOS'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-macos
-        path: lunet-macos.tar.gz
-
-    - name: Upload release archive (Windows)
-      if: runner.os == 'Windows'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-windows
-        path: lunet-windows-amd64.zip
-
-    - name: Upload release SDK (Linux)
-      if: matrix.platform == 'linux'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-sdk-linux-${{ matrix.arch }}
-        path: lunet-linux-${{ matrix.arch }}-sdk.tar.gz
-
-    - name: Upload release SDK (macOS)
-      if: runner.os == 'macOS'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-sdk-macos
-        path: lunet-macos-sdk.tar.gz
-
-    - name: Upload release SDK (Windows)
-      if: runner.os == 'Windows'
-      uses: actions/upload-artifact@v4
-      with:
-        name: release-sdk-windows
-        path: lunet-windows-amd64-sdk.zip
-
-  # xmake stress runs xmake build-debug, a clean reconfigure to the
-  # debug/trace profile that leaves a second build tree under build/. It
-  # lives in its own job so the packaging job's tree stays release-only and
-  # the release archives can never pick up debug binaries.
-  stress:
-    timeout-minutes: 30
-    name: Socket regression suite (xmake stress)
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-
-    - name: Install xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-
-    - name: Cache Lua QA rocks
-      id: lua-qa-cache
-      uses: actions/cache@v4
-      with:
-        path: ~/.luarocks
-        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-
-    - name: Require warm Linux caches
-      if: inputs.require_warm_caches == true
-      env:
-        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-      run: |
-        test "$LUA_QA_CACHE_HIT" = "true"
-
-    - name: Install Dependencies (Linux)
-      run: bash contributing/deps/debian.sh --ci
-
-    - name: Run socket regression suite
-      timeout-minutes: 5
-      run: xmake stress
-
-  embed-scripts:
-    name: Embed scripts smoke (${{ matrix.os }})
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [blacksmith-4vcpu-ubuntu-2404, macos-latest]
-
-    timeout-minutes: 30
-
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-
-    - name: Install xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-
-    - name: Cache Lua QA rocks
-      id: lua-qa-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ~/.luarocks
-        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-
-    - name: Require warm Linux caches
-      if: runner.os == 'Linux' && inputs.require_warm_caches == true
-      env:
-        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-      run: |
-        test "$LUA_QA_CACHE_HIT" = "true"
-
-    - name: Install Dependencies (Linux)
-      if: runner.os == 'Linux'
-      run: bash contributing/deps/debian.sh --ci
-
-    - name: Install Dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        bash contributing/deps/macos.sh
-        echo "PKG_CONFIG_PATH=$(brew --prefix zlib)/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
-
-    - name: Configure embed scripts build
-      run: xmake f -c -m release --lunet_embed_scripts=y --lunet_embed_scripts_dir=examples -y
-
-    - name: Build embedded lunet-run
-      run: xmake build lunet-bin
-
-    - name: Verify generated embed header
-      shell: bash
-      run: test -f .tmp/generated/lunet_embed_scripts_blob.h
-
-  easy-memory:
-    timeout-minutes: 30
-    name: EasyMem QA (${{ matrix.os }})
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, macos-latest, blacksmith-4vcpu-windows-2025]
-
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-
-    - name: Prepare vcpkg binary cache
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
-
-    - name: Restore vcpkg binary cache
-      if: runner.os == 'Windows'
-      id: vcpkg-cache
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-${{ hashFiles('contributing/deps/windows.ps1') }}
-        restore-keys: |
-          windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-
-
-    - name: Install xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-
-    - name: Cache Lua QA rocks
-      id: lua-qa-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ~/.luarocks
-        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-
-    - name: Require warm Linux caches
-      if: runner.os == 'Linux' && inputs.require_warm_caches == true
-      env:
-        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-      run: |
-        test "$LUA_QA_CACHE_HIT" = "true"
-
-    - name: Install Dependencies (Linux)
-      if: runner.os == 'Linux'
-      run: bash contributing/deps/debian.sh --ci
-
-    - name: Install Dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        bash contributing/deps/macos.sh
-        echo "PKG_CONFIG_PATH=$(brew --prefix libpq)/lib/pkgconfig:$(brew --prefix mysql-client)/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
-
-    - name: Setup vcpkg (Windows)
-      if: runner.os == 'Windows'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
-      env:
-        VCPKG_DEFAULT_TRIPLET: x64-windows
-        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
-
-    - name: Install Dependencies (Windows)
-      if: runner.os == 'Windows'
-      id: vcpkg-deps
-      shell: pwsh
-      env:
-        VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
-        VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,readwrite'
-      run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
-
-    - name: Save vcpkg binary cache
-      if: always() && runner.os == 'Windows' && steps.vcpkg-deps.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
-      with:
-        path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
-        key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-
-    - name: Configure EasyMem + ASAN (Unix)
-      if: runner.os != 'Windows'
-      run: xmake f -c -m debug --lunet_trace=y --lunet_verbose_trace=n --asan=y --easy_memory=y -y
-
-    - name: Configure EasyMem + ASAN (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> $env:GITHUB_ENV
-        "VCPKG_DEFAULT_TRIPLET=x64-windows" >> $env:GITHUB_ENV
-        "CL=/MP" >> $env:GITHUB_ENV
-        "CI=true" >> $env:GITHUB_ENV
-        xmake f -c -m debug --lunet_trace=y --lunet_verbose_trace=n --asan=y --easy_memory=y -y
-
-    - name: Build Core + DB Drivers (EasyMem + ASAN)
-      if: runner.os != 'Windows'
-      run: |
-        xmake build lunet-bin
-        xmake build lunet-sqlite3
-        xmake build lunet-mysql
-        xmake build lunet-postgres
-
-    - name: Build Core + SQLite Driver (EasyMem + ASAN, Windows)
-      if: runner.os == 'Windows'
-      run: |
-        xmake build lunet-bin
-        xmake build lunet-sqlite3
-
-    - name: Run light DB stress (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        LUNET_BIN=$(find build -name 'lunet-run' -type f | head -1)
-        if command -v gtimeout &>/dev/null; then TMO=gtimeout; else TMO=timeout; fi
-        $TMO 60 env ASAN_OPTIONS=detect_leaks=0 LIGHT_DB_STRESS_OPS=20 "$LUNET_BIN" test/ci_easy_memory_db_stress.lua
-
-    - name: LSAN regression (Unix)
-      if: runner.os != 'Windows'
-      run: |
-        LUNET_BIN=$(find build -name 'lunet-run' -type f | head -1)
-        if command -v gtimeout &>/dev/null; then TMO=gtimeout; else TMO=timeout; fi
-        # Run with LSAN leak detection ON.  exitcode=23 lets us distinguish
-        # "leaks detected" from "crash".  The MySQL C++ runtime has a known
-        # fixed overhead of ~4 allocations that do not grow with usage.
-        set +e
-        LSAN_OPTIONS=exitcode=23 LSAN_STRESS_ITERATIONS=10 \
-          $TMO 60 "$LUNET_BIN" test/ci_easy_memory_lsan_regression.lua 2>lsan_stderr.txt
-        rc=$?
-        set -e
-        cat lsan_stderr.txt >&2
-        if [ $rc -eq 0 ]; then
-          echo "LSAN: clean — no leaks detected"
-        elif [ $rc -eq 23 ]; then
-          allocs=$(grep -oE '[0-9]+ allocation' lsan_stderr.txt | tail -1 | grep -oE '[0-9]+')
-          echo "LSAN: $allocs allocation(s) leaked"
-          if [ -n "$allocs" ] && [ "$allocs" -eq 4 ]; then
-            echo "LSAN: known fixed MySQL C++ runtime overhead confirmed (exactly 4 allocations)"
-          else
-            echo "LSAN: unexpected allocation count (expected exactly 4 when leaks are reported)"
-            exit 1
-          fi
-        else
-          echo "LSAN: process failed with exit code $rc"
-          exit $rc
-        fi
-
-    - name: Run light DB stress (Windows)
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        # Add MSVC ASAN runtime DLL directory to PATH
-        $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath 2>$null
-        if ($vsPath) {
-          $asanDirs = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "clang_rt.asan_dynamic-x86_64.dll" -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.DirectoryName } | Select-Object -Unique
-          foreach ($dir in $asanDirs) {
-            Write-Host "Adding ASAN runtime dir to PATH: $dir"
-            $env:PATH = "$dir;$env:PATH"
-          }
-        }
-        $lunet = Get-ChildItem -Path build -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
-        if (-not $lunet) { throw "lunet-run.exe not found" }
-        Write-Host "Binary: $($lunet.FullName)"
-        $env:LIGHT_DB_STRESS_OPS = "20"
-        & $lunet.FullName test/ci_easy_memory_db_stress.lua 2>&1
-        if ($LASTEXITCODE -ne 0) {
-          Write-Host "::error::DB stress test failed with exit code $LASTEXITCODE"
-          exit $LASTEXITCODE
-        }
-
-  lua-qa:
-    timeout-minutes: 15
-    name: Lua QA (luacheck + C lint)
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true'
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-    - name: Install xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
-    - name: Cache Lua QA rocks
-      id: lua-qa-cache
-      uses: actions/cache@v4
-      with:
-        path: ~/.luarocks
-        key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-
-    - name: Require warm Lua QA cache
-      if: inputs.require_warm_caches == true
-      env:
-        LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
-      run: test "$LUA_QA_CACHE_HIT" = "true"
-
-    - name: Install QA deps
-      run: |
-        bash contributing/deps/debian.sh --ci --qa-only
-    - name: xmake lint
-      run: xmake lint
-    - name: xmake check
-      run: xmake check
-    - name: xmake check-types
-      run: xmake check-types
-
-  # Heavy fuzz leg: the budgeted gate (spec/http_fuzz_spec.lua, fixed seeds,
-  # budget 400) runs under xmake test on ubuntu; this leg explores an
-  # unseeded (wall-clock) seed with a large budget through the ASan +
-  # easy-memory instrumented runtime. It runs on version-tag pushes
-  # (release time) and on explicit workflow_dispatch with run_fuzz=true.
-  fuzz:
-    name: Release fuzz (ASan + easy-memory)
-    needs: detect-changes
-    if: needs.detect-changes.outputs.docs_only != 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.run_fuzz == true)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
-      - name: Install xmake
-        uses: xmake-io/github-action-setup-xmake@v1
-        with:
-          xmake-version: "3.1.2"
-      - name: Cache Lua QA rocks
-        uses: actions/cache@v4
-        with:
-          path: ~/.luarocks
-          key: ${{ runner.os }}-${{ runner.arch }}-lua51-luajit-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh') }}
-      - name: Install dependencies
-        run: bash contributing/deps/debian.sh --ci
-      - name: Configure (ASan + easy-memory instrumented)
-        run: xmake f -c -m debug --asan=y --easy_memory=y -y
-      - name: Build
-        run: xmake build lunet-bin
-      - name: Fuzz (unseeded, large budget)
-        run: |
-          LUNET_BIN=$(find build -name 'lunet-run' -type f -print -quit)
-          test -n "$LUNET_BIN"
-          SEED=$(( $(date +%s) % 4294967295 + 1 ))
-          echo "Release fuzz seed: $SEED (replay with LUNET_FUZZ_SEED=$SEED)"
-          LUNET_FUZZ_SEED=$SEED LUNET_FUZZ_BUDGET=50000 \
-            ASAN_OPTIONS=detect_leaks=0 \
-            "$LUNET_BIN" bin/fuzz-nightly.lua
-
-  # Identity job for tag pushes: resolves the version tag and its commit.
-  # There is deliberately NO pre-existing Build-gate requirement: the tag
-  # run itself builds the matrix, runs fuzz, and publishes from that same
-  # run's artifacts. publication is gated on the publishable output.
-  release-identity:
-    name: Resolve release identity
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      sha: ${{ steps.resolve.outputs.sha }}
-      tag: ${{ steps.resolve.outputs.tag }}
+      docs_only: ${{ steps.resolve.outputs.docs_only }}
+      full_path_host: ${{ steps.resolve.outputs.full_path_host }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_sha: ${{ steps.resolve.outputs.release_sha }}
       publishable: ${{ steps.resolve.outputs.publishable }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
           fetch-depth: 0
-      - name: Resolve release identity
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Resolve change class, full-path host, and release identity
         id: resolve
-        run: |
-          set -euo pipefail
-          CANDIDATE="${GITHUB_REF#refs/tags/}"
-          PUBLISHABLE=false
-          TAG=""
-          if [[ "$CANDIDATE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
-            PUBLISHABLE=true
-            TAG="$CANDIDATE"
-          fi
-          if [[ "$PUBLISHABLE" == "true" ]]; then
-            SHA=$(git rev-parse "${TAG}^{commit}")
-          else
-            SHA=$(git rev-parse HEAD)
-          fi
-          {
-            echo "sha=$SHA"
-            echo "tag=$TAG"
-            echo "publishable=$PUBLISHABLE"
-          } >> "$GITHUB_OUTPUT"
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+          REQUESTED_HOST: ${{ inputs.full_path_host }}
+          REPOSITORY_HOST: ${{ vars.LUNET_FULL_PATH_HOST }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 tooling/ci/workflow.py detect-changes
 
-  # Single combined publish host: stage every archive (unix + macos +
-  # windows), create the release once with all nine assets, and verify the
-  # final remote state. One host setup instead of two separate publish
-  # hosts paying the LuaJIT/Teal install twice (the old split was a false
-  # optimisation: it duplicated the host setup and split the release
-  # creation into create-then-upload).
-  publish:
-    timeout-minutes: 30
-    name: Publish release (all nine assets)
-    if: needs.release-identity.outputs.publishable == 'true'
-    needs: [release-identity, build, fuzz]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+  build:
+    name: ${{ matrix.target_key }}
+    needs: detect-changes
+    if: needs.detect-changes.outputs.docs_only != 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target_key: linux-amd64
+            runner: ubuntu-latest
+            platform: linux
+            arch: amd64
+            artifact_name: release-linux-amd64
+            runtime_archive: lunet-linux-amd64.tar.gz
+            sdk_archive: lunet-linux-amd64-sdk.tar.gz
+            luals_asset: lua-language-server-3.15.0-linux-x64.tar.gz
+          - target_key: linux-arm64
+            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            platform: linux
+            arch: arm64
+            artifact_name: release-linux-arm64
+            runtime_archive: lunet-linux-arm64.tar.gz
+            sdk_archive: lunet-linux-arm64-sdk.tar.gz
+            luals_asset: lua-language-server-3.15.0-linux-arm64.tar.gz
+          - target_key: macos
+            runner: macos-latest
+            platform: macos
+            arch: arm64
+            artifact_name: release-macos
+            runtime_archive: lunet-macos.tar.gz
+            sdk_archive: lunet-macos-sdk.tar.gz
+            luals_asset: lua-language-server-3.15.0-darwin-arm64.tar.gz
+          - target_key: windows
+            runner: blacksmith-4vcpu-windows-2025
+            platform: windows
+            arch: amd64
+            artifact_name: release-windows
+            runtime_archive: lunet-windows-amd64.zip
+            sdk_archive: lunet-windows-amd64-sdk.zip
+            luals_asset: lua-language-server-3.15.0-win32-x64.zip
+    env:
+      FULL_PATH: ${{ matrix.target_key == needs.detect-changes.outputs.full_path_host }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+      CARGO_TERM_COLOR: always
+      VCPKG_COMMIT: 1c690c20c9d0a0bb0e659468556bed30eaf6a90a
+
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        ref: ${{ needs.release-identity.outputs.sha }}
-        fetch-depth: 0
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.ref || github.ref }}
 
-    - name: Verify release SHA
-      run: test "$(git rev-parse HEAD)" = "${{ needs.release-identity.outputs.sha }}"
+      - name: Setup Python
+        if: runner.os != 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
-    - name: Setup xmake
-      uses: xmake-io/github-action-setup-xmake@v1
-      with:
-        xmake-version: "3.1.2"
+      - name: Resolve xmake version
+        id: xmake-version
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py xmake-version
 
-    - name: Install LuaJIT and Teal
-      run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq luajit luarocks
-        sudo luarocks --lua-version=5.1 install tl 0.24.8-1
+      - name: Resolve xmake version (Windows)
+        id: xmake-version-windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path .mise.toml -Pattern '"github:xmake-io/xmake"\s*=\s*"([^"]+)"').Matches.Groups[1].Value
+          if (-not $version) { throw "xmake version not found in .mise.toml" }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
-    - name: Download all release archives
-      uses: actions/download-artifact@v4
-      with:
-        pattern: release-*
-        path: release-artifacts
+      - name: Record platform image identity
+        id: platform
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py platform-id
 
-    - name: Generate release notes
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
-      run: |
-        xmake lua bin/generate_release_notes.lua
-        cat .tmp/release-notes.md
+      - name: Record platform image identity (Windows)
+        id: platform-windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+          $payload = "$($version.ProductName)|$($version.DisplayVersion)|$($version.CurrentBuild)|$($version.UBR)|$env:PROCESSOR_ARCHITECTURE"
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($payload))).ToLowerInvariant()
+          "image=$hash" >> $env:GITHUB_OUTPUT
 
-    - name: Stage and verify all assets
-      id: preflight
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
-        LUNET_RELEASE_SHA: ${{ needs.release-identity.outputs.sha }}
-      run: |
-        luajit bin/verify_release_assets.lua stage-unix release-artifacts release-staged .tmp/release-checksums/unix "$LUNET_RELEASE_TAG" .
-        luajit bin/verify_release_assets.lua stage-windows release-artifacts release-staged-windows .tmp/release-checksums/windows "$LUNET_RELEASE_TAG" .
-        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
-        luajit bin/verify_release_assets.lua remote-unix-pre "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS release-staged
+      - name: Restore xmake installation
+        id: xmake-install-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/xmake-install
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-xmake-install-v1-${{ hashFiles('.mise.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-xmake-install-v1-
 
-    - name: Create release with all nine assets
-      if: steps.preflight.outputs.release_present != 'true'
-      uses: softprops/action-gh-release@v2
-      with:
-        tag_name: ${{ needs.release-identity.outputs.tag }}
-        name: ${{ needs.release-identity.outputs.tag }}
-        target_commitish: ${{ needs.release-identity.outputs.sha }}
-        body_path: .tmp/release-notes.md
-        fail_on_unmatched_files: true
-        overwrite_files: false
-        files: |
-          release-staged/lunet-linux-amd64.tar.gz
-          release-staged/lunet-linux-arm64.tar.gz
-          release-staged/lunet-macos.tar.gz
-          release-staged-windows/lunet-windows-amd64.zip
-          release-staged/lunet-linux-amd64-sdk.tar.gz
-          release-staged/lunet-linux-arm64-sdk.tar.gz
-          release-staged/lunet-macos-sdk.tar.gz
-          release-staged-windows/lunet-windows-amd64-sdk.zip
-          release-staged/lunet_fetch_release_${{ needs.release-identity.outputs.tag }}.lua
+      - name: Activate cached xmake
+        if: steps.xmake-install-cache.outputs.cache-hit == 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py activate-xmake
 
-    - name: Verify final release assets
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        LUNET_RELEASE_TAG: ${{ needs.release-identity.outputs.tag }}
-        LUNET_RELEASE_SHA: ${{ needs.release-identity.outputs.sha }}
-      run: |
-        luajit bin/verify_release_assets.lua identity . "$LUNET_RELEASE_SHA" "$LUNET_RELEASE_TAG"
-        luajit bin/verify_release_assets.lua remote-final "$GITHUB_REPOSITORY" "$LUNET_RELEASE_TAG" .tmp/release-checksums/unix/SHA256SUMS "" .tmp/release-checksums/windows/SHA256SUMS release-staged-windows
+      - name: Activate cached xmake (Windows)
+        if: steps.xmake-install-cache.outputs.cache-hit == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "$env:GITHUB_WORKSPACE\.tmp\xmake-install" >> $env:GITHUB_PATH
+
+      - name: Install xmake
+        if: steps.xmake-install-cache.outputs.cache-hit != 'true'
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: ${{ steps.xmake-version.outputs.version || steps.xmake-version-windows.outputs.version }}
+
+      - name: Stage xmake installation (Unix)
+        if: steps.xmake-install-cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py stage-xmake
+
+      - name: Stage xmake installation (Windows)
+        if: steps.xmake-install-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $source = Split-Path (Get-Command xmake.exe).Source
+          if (Test-Path .tmp/xmake-install) { Move-Item .tmp/xmake-install .tmp/xmake-install-stale }
+          New-Item -ItemType Directory -Force -Path .tmp/xmake-install | Out-Null
+          Copy-Item -Recurse -Force (Join-Path $source "*") .tmp/xmake-install
+
+      - name: Validate xmake installation (Unix)
+        if: runner.os != 'Windows'
+        env:
+          EXPECTED_XMAKE_VERSION: ${{ steps.xmake-version.outputs.version }}
+        run: python3 tooling/ci/workflow.py validate-xmake
+
+      - name: Validate xmake installation (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $actual = (xmake --root --version | Select-String -Pattern 'xmake v([0-9]+\.[0-9]+\.[0-9]+)').Matches.Groups[1].Value
+          if ($actual -ne "${{ steps.xmake-version-windows.outputs.version }}") { throw "xmake version mismatch: $actual" }
+
+      - name: Restore LuaLS
+        id: luals-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/luals
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-luals-3.15.0-v1-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-luals-3.15.0-v1-
+
+      - name: Install LuaLS (Unix)
+        if: steps.luals-cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        env:
+          LUALS_ASSET: ${{ matrix.luals_asset }}
+        run: python3 tooling/ci/workflow.py install-luals
+
+      - name: Install LuaLS (Windows)
+        if: steps.luals-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path .tmp/luals | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/LuaLS/lua-language-server/releases/download/3.15.0/${{ matrix.luals_asset }}" -OutFile .tmp/luals.zip
+          Expand-Archive -Path .tmp/luals.zip -DestinationPath .tmp/luals -Force
+
+      - name: Activate and validate LuaLS (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py activate-luals
+
+      - name: Activate and validate LuaLS (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $lualsBin = Join-Path (Join-Path $env:GITHUB_WORKSPACE ".tmp") "luals"
+          $lualsBin = Join-Path $lualsBin "bin"
+          "$lualsBin" >> $env:GITHUB_PATH
+          & (Join-Path $lualsBin "lua-language-server.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "LuaLS validation failed" }
+
+      - name: Restore release tooling
+        id: release-tools-cache
+        if: matrix.target_key == 'linux-amd64'
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/release-tools
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-
+
+      - name: Install release tooling
+        if: matrix.target_key == 'linux-amd64' && steps.release-tools-cache.outputs.cache-hit != 'true'
+        run: bash contributing/deps/release-tools.sh install .tmp/release-tools
+
+      # Release tooling is intentionally NOT activated in this job: it is
+      # only warmed here for the publish job's cache. Activating it would put
+      # its luajit and LUAROCKS_CONFIG onto PATH/env and corrupt the QA rocks
+      # bootstrap in "Install dependencies (Linux)".
+
+      - name: Restore Lua QA rocks
+        id: lua-qa-cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.luarocks
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-lua51-qa-v1-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/qa-luarocks.sh', 'contributing/deps/debian.sh', 'contributing/deps/macos.sh') }}-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-lua51-qa-v1-
+
+      - name: Restore apt archives
+        id: apt-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/apt-cache
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-apt-archives-v1-${{ hashFiles('contributing/deps/debian.sh') }}-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-apt-archives-v1-
+
+      - name: Configure apt archive cache
+        if: runner.os == 'Linux'
+        run: python3 tooling/ci/workflow.py configure-apt
+
+      - name: Restore Homebrew downloads
+        id: brew-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-brew-downloads-v1-${{ hashFiles('contributing/deps/macos.sh') }}-${{ steps.platform.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-brew-downloads-v1-
+
+      - name: Prepare vcpkg binary cache
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path .tmp/vcpkg-binary-cache | Out-Null
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+          key: windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-v1-${{ hashFiles('contributing/deps/windows.ps1', 'xmake.lua') }}-${{ steps.platform-windows.outputs.image }}
+          restore-keys: |
+            windows-x64-vcpkg-bin-1c690c20c9d0a0bb0e659468556bed30eaf6a90a-x64-windows-v1-
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: bash contributing/deps/debian.sh --ci
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: python3 tooling/ci/workflow.py install-macos-deps
+
+      - name: Setup vcpkg (Windows)
+        if: runner.os == 'Windows'
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: '1c690c20c9d0a0bb0e659468556bed30eaf6a90a'
+          doNotCache: false
+        env:
+          VCPKG_DEFAULT_TRIPLET: x64-windows
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ github.event_name == ''push'' && ''readwrite'' || ''read'' }}'
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        id: vcpkg-deps
+        shell: pwsh
+        env:
+          VCPKG_CACHE_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.tmp/vcpkg-binary-cache,${{ github.event_name == ''push'' && ''readwrite'' || ''read'' }}'
+        run: pwsh contributing/deps/windows.ps1 -RequireWarmBinaryCache:${{ inputs.require_vcpkg_cache_hit == true }}
+
+      - name: Restore Windows Lua QA toolchain
+        id: windows-lua-qa-cache
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.lunet-qa-tools
+            ~/.lunet-qa-luajit
+            ~/.luarocks
+          key: windows-x64-lua51-qa-v1-3.13.0-${{ env.VCPKG_COMMIT }}-${{ hashFiles('contributing/deps/qa-rocks.lock', 'contributing/deps/windows.ps1') }}-${{ steps.platform-windows.outputs.image }}
+          restore-keys: |
+            windows-x64-lua51-qa-v1-3.13.0-
+
+      - name: Prepare Windows Lua QA toolchain
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LUA_QA_CACHE_HIT: ${{ steps.windows-lua-qa-cache.outputs.cache-hit }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tools = Join-Path $HOME ".lunet-qa-tools"
+          $luajit = Join-Path $HOME ".lunet-qa-luajit"
+          $rocks = Join-Path $HOME ".luarocks"
+          $vcpkgRoot = $env:VCPKG_ROOT
+          $triplet = $env:VCPKG_DEFAULT_TRIPLET
+          $installed = Join-Path (Join-Path $vcpkgRoot "installed") $triplet
+          $luaBin = Join-Path $luajit "bin"
+          $luaLib = Join-Path $luajit "lib"
+          $luaInclude = Join-Path $luajit "include"
+          $luaExe = Join-Path $luaBin "luajit.exe"
+          if ($env:LUA_QA_CACHE_HIT -ne "true") {
+            New-Item -ItemType Directory -Force -Path $tools, $luajit, $rocks | Out-Null
+            Invoke-WebRequest -Uri "https://luarocks.org/releases/luarocks-3.13.0-windows-64.zip" -OutFile (Join-Path $tools "luarocks.zip")
+            Expand-Archive -Path (Join-Path $tools "luarocks.zip") -DestinationPath (Join-Path $tools "luarocks") -Force
+            New-Item -ItemType Directory -Force -Path $luaBin, $luaLib, $luaInclude, (Join-Path $luajit "lua") | Out-Null
+            Copy-Item (Join-Path (Join-Path (Join-Path (Join-Path $installed "tools") "luajit") "luajit.exe")) $luaBin
+            Copy-Item (Join-Path (Join-Path (Join-Path $installed "bin") "lua51.dll")) $luaBin
+            Copy-Item (Join-Path (Join-Path (Join-Path $installed "lib") "lua51.lib")) $luaLib
+            Copy-Item (Join-Path (Join-Path (Join-Path (Join-Path $installed "include") "luajit") "*")) $luaInclude
+            Copy-Item -Recurse (Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $installed "tools") "luajit") "lua") "jit")) (Join-Path $luajit "lua")
+            $lockHash = (Get-FileHash contributing/deps/qa-rocks.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+            foreach ($line in Get-Content contributing/deps/qa-rocks.lock) {
+              if ($line -match '^([^#[:space:]]+)[[:space:]]+([^[:space:]]+)') {
+                & (Join-Path $tools "luarocks/luarocks.exe") --lua-version=5.1 install $Matches[1] $Matches[2]
+                if ($LASTEXITCODE -ne 0) { throw "luarocks install failed: $line" }
+              }
+            }
+            Set-Content -Path (Join-Path $rocks ".lunet-qa-cache") -Value $lockHash
+          }
+          $config = @"
+          rocks_trees = { "$rocks" }
+          variables = {
+              LUA_DIR = "$luajit",
+              LUA_BINDIR = "$luaBin",
+              LUA_INCDIR = "$luaInclude",
+              LUA_LIBDIR = "$luaLib",
+              LUA = "$luaExe"
+          }
+          "@
+          Set-Content -Path (Join-Path $tools "config.lua") -Value $config
+          $shimDir = Join-Path $tools "bin"
+          New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+          Set-Content -Path (Join-Path $shimDir "lua.bat") -Value "@echo off`r`n`"$luaExe`" %*"
+          $luarocks = Join-Path $tools "luarocks/luarocks.exe"
+          $env:LUAROCKS_CONFIG = Join-Path $tools "config.lua"
+          $luaPath = (& $luarocks --lua-version=5.1 path --lr-path).Trim()
+          $luaCpath = (& $luarocks --lua-version=5.1 path --lr-cpath).Trim()
+          "LUAROCKS_CONFIG=$env:LUAROCKS_CONFIG" >> $env:GITHUB_ENV
+          "LUA_PATH=$luaPath" >> $env:GITHUB_ENV
+          "LUA_CPATH=$luaCpath" >> $env:GITHUB_ENV
+          "$shimDir" >> $env:GITHUB_PATH
+          "$luaBin" >> $env:GITHUB_PATH
+          "$rocks\bin" >> $env:GITHUB_PATH
+          & $luaExe -e 'require("busted.runner"); require("lfs")'
+          if ($LASTEXITCODE -ne 0) { throw "Lua QA rocks failed validation" }
+
+      - name: Require warm caches (Unix)
+        if: inputs.require_warm_caches == true && runner.os != 'Windows'
+        env:
+          XMAKE_CACHE_HIT: ${{ steps.xmake-install-cache.outputs.cache-hit }}
+          LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
+          LUALS_CACHE_HIT: ${{ steps.luals-cache.outputs.cache-hit }}
+        run: python3 tooling/ci/workflow.py require-warm-caches
+
+      - name: Require warm caches (Windows)
+        if: inputs.require_warm_caches == true && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          XMAKE_CACHE_HIT: ${{ steps.xmake-install-cache.outputs.cache-hit }}
+          LUA_QA_CACHE_HIT: ${{ steps.windows-lua-qa-cache.outputs.cache-hit }}
+          LUALS_CACHE_HIT: ${{ steps.luals-cache.outputs.cache-hit }}
+        run: |
+          foreach ($name in @("XMAKE_CACHE_HIT", "LUA_QA_CACHE_HIT", "LUALS_CACHE_HIT")) {
+            if ([Environment]::GetEnvironmentVariable($name) -ne "true") { throw "required cache miss: $name" }
+          }
+
+      - name: Locate xmake package cache (Unix)
+        id: xmake-package-path
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py xmake-package-path
+
+      - name: Locate xmake package cache (Windows)
+        id: xmake-package-path-windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $path = (xmake l -c 'import("core.package.package"); print(package.installdir())').Trim()
+          if (-not $path) { throw "xmake returned an empty package cache path" }
+          "path=$path" >> $env:GITHUB_OUTPUT
+
+      - name: Restore xmake package cache
+        id: xmake-package-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.xmake-package-path.outputs.path || steps.xmake-package-path-windows.outputs.path }}
+            ~/.xmake/repositories
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-xmake-packages-v1-${{ hashFiles('.mise.toml', 'xmake.lua', 'contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-xmake-packages-v1-
+
+      - name: Restore release build tree
+        id: release-tree-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/release
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-release-tree-v1-${{ hashFiles('src/**', 'ext/**', 'include/**', 'examples/**', 'types/**', 'bin/**', 'tooling/**', 'test/**', 'spec/**', 'xmake.lua', '.mise.toml') }}-${{ hashFiles('contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-release-tree-v1-
+
+      - name: Configure and build release (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py build-release
+
+      - name: Configure release (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_TRIPLET=x64-windows" >> $env:GITHUB_ENV
+          "CL=/MP" >> $env:GITHUB_ENV
+          "CI=true" >> $env:GITHUB_ENV
+          xmake f -m release -o build/release --lunet_trace=n --lunet_verbose_trace=n -y
+          if ($LASTEXITCODE -ne 0) { throw "release configure failed" }
+
+      - name: Build release and SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          xmake build
+          if ($LASTEXITCODE -ne 0) { throw "xmake build failed" }
+          foreach ($target in @("lunet-static", "sdk-api-test", "lunet-sqlite3", "lunet-httpc", "lunet-postgres", "lunet-mysql")) {
+            xmake build $target
+            if ($LASTEXITCODE -ne 0) { throw "xmake build $target failed" }
+          }
+
+      - name: Hardening verification (Unix)
+        if: runner.os != 'Windows'
+        env:
+          LUNET_BUILD_DIR: build/release
+        run: xmake verify-hardening
+
+      - name: Hardening verification (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LUNET_BUILD_DIR: build/release
+        run: |
+          xmake verify-hardening
+          if ($LASTEXITCODE -ne 0) { throw "hardening verification failed" }
+
+      - name: Restore Rust toolchains
+        id: rustup-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.rustup
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-rustup-v1-${{ hashFiles('ext/*/rust-toolchain.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-rustup-v1-
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Cargo registry and git databases
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.target_key }}-cargo-home-v1-${{ env.VCPKG_COMMIT }}-${{ hashFiles('ext/*/Cargo.lock') }}
+          workspaces: . -> target
+          cache-targets: false
+          cache-workspace-crates: false
+          cache-bin: false
+          cache-all-crates: true
+          add-rust-environment-hash-key: true
+          env-vars: 'CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG'
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Restore lnt_shared target cache
+        id: lnt-target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ext/lnt_shared/target
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-lnt-shared-release-debug-v1-${{ hashFiles('ext/lnt_shared/**') }}-${{ hashFiles('ext/*/rust-toolchain.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-lnt-shared-release-debug-v1-
+
+      - name: Restore jsonic target cache
+        id: jsonic-target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ext/jsonic/target
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-jsonic-release-debug-v1-${{ hashFiles('ext/jsonic/**') }}-${{ hashFiles('ext/*/rust-toolchain.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-jsonic-release-debug-v1-
+
+      - name: Restore crypto target cache
+        id: crypto-target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ext/crypto/target
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-crypto-release-debug-v1-${{ hashFiles('ext/crypto/**') }}-${{ hashFiles('ext/*/rust-toolchain.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-crypto-release-debug-v1-
+
+      - name: Restore PAXE target cache
+        id: paxe-target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ext/paxe/target
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-paxe-release-debug-v1-${{ hashFiles('ext/paxe/**') }}-${{ hashFiles('ext/*/rust-toolchain.toml') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-paxe-release-debug-v1-
+
+      - name: Build Rust ext modules (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py rust-build
+
+      - name: Build Rust ext modules (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path ext/lnt_shared/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "lnt_shared build failed" }
+          cargo build --release --manifest-path ext/jsonic/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "jsonic build failed" }
+
+      - name: Test Rust ext modules (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py rust-test
+
+      - name: Test Rust ext modules (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo test --manifest-path ext/lnt_shared/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "lnt_shared tests failed" }
+          cargo test --manifest-path ext/jsonic/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "jsonic tests failed" }
+
+      - name: Build crypto Rust crate (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py crypto-build
+
+      - name: Build crypto Rust crate (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ext/crypto
+        shell: pwsh
+        run: |
+          cargo build --release --offline --locked
+          if ($LASTEXITCODE -ne 0) { throw "crypto build failed" }
+
+      - name: Test crypto Rust crate (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py crypto-test
+
+      - name: Test crypto Rust crate (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ext/crypto
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
+          cargo test --offline --locked
+          if ($LASTEXITCODE -ne 0) { throw "crypto tests failed" }
+
+      - name: Verify crypto cdylib artefact (Unix)
+        if: runner.os != 'Windows'
+        env:
+          ARTIFACT: ext/crypto/target/release/liblunet_crypto.${{ runner.os == 'macOS' && 'dylib' || 'so' }}
+        run: python3 tooling/ci/workflow.py verify-artifact
+
+      - name: Verify crypto cdylib artefact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path ext/crypto/target/release/lunet_crypto.dll)) { throw "missing crypto cdylib" }
+
+      - name: Build PAXE Rust crate (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py paxe-build
+
+      - name: Build PAXE Rust crate (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ext/paxe
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { throw "PAXE build failed" }
+
+      - name: Test PAXE Rust crate (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py paxe-test
+
+      - name: Test PAXE Rust crate (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ext/paxe
+        shell: pwsh
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { throw "PAXE tests failed" }
+
+      - name: Verify PAXE cdylib artefact (Unix)
+        if: runner.os != 'Windows'
+        env:
+          ARTIFACT: ext/paxe/target/release/liblunet_paxe.${{ runner.os == 'macOS' && 'dylib' || 'so' }}
+        run: python3 tooling/ci/workflow.py verify-artifact
+
+      - name: Verify PAXE cdylib artefact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path ext/paxe/target/release/lunet_paxe.dll)) { throw "missing PAXE cdylib" }
+
+      - name: Verify lnt_shared/jsonic cdylib artefacts (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py verify-rust-artifacts
+
+      - name: Verify lnt_shared/jsonic cdylib artefacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($path in @("ext/lnt_shared/target/release/lnt_shared.dll", "ext/jsonic/target/release/lunet_jsonic.dll")) {
+            if (-not (Test-Path $path)) { throw "missing artefact: $path" }
+          }
+
+      - name: C SDK lifecycle test (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py sdk-lifecycle-test
+
+      - name: C SDK lifecycle test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $test = Get-ChildItem -Path build/release -Recurse -Filter "sdk-api-test.exe" | Select-Object -First 1
+          if (-not $test) { throw "sdk-api-test.exe not found" }
+          & $test.FullName
+          if ($LASTEXITCODE -ne 0) { throw "sdk-api-test failed" }
+
+      - name: Examples compile check (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py examples-compile
+
+      - name: Examples compile check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lunet = Get-ChildItem -Path build/release -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found" }
+          & $lunet.FullName test/ci_examples_compile.lua
+          if ($LASTEXITCODE -ne 0) { throw "examples compile check failed" }
+
+      - name: SQLite3 example smoke (Unix)
+        if: runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py sqlite3-smoke
+
+      - name: SQLite3 example smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lunet = Get-ChildItem -Path build/release -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found" }
+          & $lunet.FullName examples/03_db_sqlite3.lua
+          if ($LASTEXITCODE -ne 0) { throw "SQLite3 smoke failed" }
+
+      - name: httpc HEAD smoke (Unix)
+        if: runner.os != 'Windows'
+        timeout-minutes: 1
+        run: python3 tooling/ci/workflow.py httpc-smoke
+
+      - name: httpc HEAD smoke (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lunet = Get-ChildItem -Path build/release -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found" }
+          & $lunet.FullName test/smoke_httpc_head.lua
+          if ($LASTEXITCODE -ne 0) { throw "httpc smoke failed" }
+
+      - name: Package release archive (Unix)
+        if: runner.os != 'Windows'
+        env:
+          RUNTIME_ARCHIVE: ${{ matrix.runtime_archive }}
+        run: python3 tooling/ci/workflow.py package-runtime
+
+      - name: Package release SDK (Unix)
+        if: runner.os != 'Windows'
+        env:
+          SDK_ARCHIVE: ${{ matrix.sdk_archive }}
+        run: python3 tooling/ci/workflow.py package-sdk
+
+      - name: Package release archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = Join-Path $env:RUNNER_TEMP ("lunet-dist-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+          New-Item -ItemType Directory -Path (Join-Path $dist "lunet") -Force | Out-Null
+          Copy-Item (Get-ChildItem -Path build/release -Recurse -Filter lunet-run.exe | Select-Object -First 1).FullName (Join-Path $dist "lunet-run.exe")
+          Copy-Item (Get-ChildItem -Path build/release -Recurse -Filter lunet.dll | Select-Object -First 1).FullName (Join-Path $dist "lunet.dll")
+          Get-ChildItem -Path build/release -Recurse -Filter *.dll | Where-Object { $_.FullName -match '\\lunet\\' } | ForEach-Object { Copy-Item $_.FullName (Join-Path $dist "lunet") }
+          Copy-Item ext\lnt_shared\lnt_shared.lua (Join-Path $dist "lunet")
+          Copy-Item ext\lnt_shared\target\release\lnt_shared.dll (Join-Path $dist "lunet")
+          Copy-Item ext\jsonic\jsonic.lua, ext\jsonic\dkjson-encode-v2.10.lua (Join-Path $dist "lunet")
+          Copy-Item ext\jsonic\target\release\lunet_jsonic.dll (Join-Path $dist "lunet")
+          Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
+          Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
+          Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
+          Copy-Item ext\sqlite3\sqlite3.lua (Join-Path $dist "lunet")
+          Copy-Item ext\http\http.lua, ext\http\http_context.lua, ext\http\http_caps.lua (Join-Path $dist "lunet")
+          Copy-Item ext\http\router.lua (Join-Path $dist "lunet\http_router.lua")
+          Copy-Item ext\security\security.lua (Join-Path $dist "lunet")
+          Copy-Item ext\postgres\postgres_tx.lua, ext\mysql\mysql_tx.lua (Join-Path $dist "lunet")
+          $DocExcludes = @("CONTRIBUTING-INTERNALS.md", "CONTRIBUTING-INTERNALS-CN.md", "BADGES.md", "BADGES-CN.md", "EASY_MEMORY_REPORT.md", "EASY_MEMORY_REPORT-CN.md", "WORKFLOW.md", "WORKFLOW-CN.md", "XMAKE_INTEGRATION.md", "XMAKE_INTEGRATION-CN.md", "index.md", "index-CN.md", "SUMMARY.md")
+          Get-ChildItem -Path docs -Filter *.md | Where-Object { $DocExcludes -notcontains $_.Name } | ForEach-Object { Copy-Item $_.FullName $dist }
+          Copy-Item -Recurse types (Join-Path $dist "types")
+          Compress-Archive -Path (Join-Path $dist "*") -DestinationPath ${{ matrix.runtime_archive }} -Force
+
+      - name: Package release SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = Join-Path $env:RUNNER_TEMP ("lunet-sdk-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+          New-Item -ItemType Directory -Path (Join-Path $sdk "bin"), (Join-Path $sdk "examples\sdk_embed\app"), (Join-Path $sdk "include"), (Join-Path $sdk "lib") -Force | Out-Null
+          Copy-Item (Get-ChildItem -Path build/release -Recurse -Filter lunet-static.lib | Select-Object -First 1).FullName (Join-Path $sdk "lib\lunet-static.lib")
+          Copy-Item include\lunet.h, include\lunet_exports.h (Join-Path $sdk "include")
+          Copy-Item bin\generate_embed_scripts.lua (Join-Path $sdk "bin")
+          Copy-Item examples\sdk_embed\main.c (Join-Path $sdk "examples\sdk_embed")
+          Copy-Item examples\sdk_embed\app\main.lua (Join-Path $sdk "examples\sdk_embed\app")
+          Copy-Item docs\EMBEDDING.md (Join-Path $sdk "README.md")
+          Copy-Item docs\EMBEDDING-CN.md (Join-Path $sdk "README-CN.md")
+          Copy-Item LICENSE $sdk
+          Compress-Archive -Path (Join-Path $sdk "*") -DestinationPath ${{ matrix.sdk_archive }} -Force
+
+      - name: Verify packaged ext modules (Unix)
+        if: runner.os != 'Windows'
+        env:
+          RUNTIME_ARCHIVE: ${{ matrix.runtime_archive }}
+        run: python3 tooling/ci/workflow.py verify-runtime
+
+      - name: Verify packaged ext modules (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+          Expand-Archive -Path ${{ matrix.runtime_archive }} -DestinationPath $verify -Force
+          $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
+          $required = @(
+            "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",
+            "lunet\jsonic.lua", "lunet\dkjson-encode-v2.10.lua", "lunet\lunet_jsonic.dll",
+            "lunet\paxe.lua", "lunet\lunet_paxe.dll",
+            "lunet\security.lua", "lunet\lunet_crypto.dll",
+            "lunet\http.lua", "lunet\http_context.lua", "lunet\http_router.lua", "lunet\http_caps.lua",
+            "PAXE.md", "PAXE-CN.md", "CRYPTO_SECURITY.md", "CRYPTO_SECURITY-CN.md"
+          )
+          foreach ($f in $required) { if (-not (Test-Path (Join-Path $verify $f))) { throw "archive is missing $f" } }
+          $lua = @'
+          local dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\][^/\\]+$")
+          assert(dir and dir ~= "", "cannot determine verify dir")
+          package.path = dir .. "\\?.lua;" .. package.path
+          local lnt = require("lunet.lnt_shared")
+          local store = lnt.store("verify", 256 * 1024)
+          assert(store:set("k", "v"))
+          assert(store:get("k") == "v")
+          local json = require("lunet.jsonic")
+          local v = json.decode('{"a":1,"s":"ok"}')
+          assert(v.a == 1 and v.s == "ok")
+          assert(json.encode({ a = 1 }, { keyorder = { "a" } }) == '{"a":1}')
+          local paxe = require("lunet.paxe")
+          assert(paxe.init())
+          assert(paxe.set_local_id(1))
+          assert(paxe.keystore_set(2, 0, string.rep("\x42", 32)))
+          local msg = "archive check"
+          local frame = assert(paxe.seal(msg, 2, 100))
+          assert(#frame == #msg + paxe.OVERHEAD_STANDARD)
+          local s = paxe.stats()
+          assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
+          paxe.shutdown()
+          local security = require("lunet.security")
+          local function hex(str) return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+          assert(hex(security.sha256("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+          assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) == "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
+          assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
+          print("VERIFY OK: packaged Rust extensions and security")
+          '@
+          $luaPath = Join-Path $verify "verify_ext.lua"
+          Set-Content -Path $luaPath -Value $lua -Encoding ASCII
+          $lunet = Get-ChildItem -Path $verify -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found in archive" }
+          & $lunet.FullName $luaPath
+          if ($LASTEXITCODE -ne 0) { throw "verify_ext.lua failed (exit $LASTEXITCODE)" }
+
+      - name: Verify packaged SDK (Unix)
+        if: runner.os != 'Windows'
+        env:
+          SDK_ARCHIVE: ${{ matrix.sdk_archive }}
+        run: python3 tooling/ci/workflow.py verify-sdk
+
+      - name: Verify packaged SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $verify = Join-Path $env:RUNNER_TEMP ("lunet-sdk-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
+          Expand-Archive -Path ${{ matrix.sdk_archive }} -DestinationPath $verify -Force
+          Push-Location $verify
+          try {
+            New-Item -ItemType Directory generated | Out-Null
+            $env:LUNET_EMBED_SOURCE = "examples\sdk_embed\app"
+            $env:LUNET_EMBED_OUTPUT = "generated\lunet_embed_scripts_blob.h"
+            $env:LUNET_EMBED_PROJECT_ROOT = $verify
+            xmake lua bin\generate_embed_scripts.lua
+            if ($LASTEXITCODE -ne 0) { throw "SDK blob generation failed" }
+            $vsInstall = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vsInstall) { throw "Visual Studio installation not found" }
+            $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvarsall.bat"
+            $clCmd = '"' + $vcvars + '" x64 && cl /nologo /std:c11 /MD /I include /I generated /I "' + $env:VCPKG_ROOT + '\installed\x64-windows\include" examples\sdk_embed\main.c lib\lunet-static.lib /link /LIBPATH:"' + $env:VCPKG_ROOT + '\installed\x64-windows\lib" lua51.lib uv.lib libz.lib Synchronization.lib ws2_32.lib iphlpapi.lib userenv.lib psapi.lib advapi32.lib user32.lib shell32.lib ole32.lib dbghelp.lib /OUT:sdk-embedded-app.exe'
+            $result = cmd /c $clCmd
+            if ($LASTEXITCODE -ne 0) { throw "SDK example compile failed (exit $LASTEXITCODE)" }
+            $env:PATH = "$env:VCPKG_ROOT\installed\x64-windows\bin;$env:PATH"
+            & .\sdk-embedded-app.exe
+            if ($LASTEXITCODE -ne 0) { throw "SDK example execution failed (exit $LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload OS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          if-no-files-found: error
+          path: |
+            ${{ matrix.runtime_archive }}
+            ${{ matrix.sdk_archive }}
+
+      - name: Save release build tree
+        if: github.event_name == 'push' && steps.release-tree-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/release
+          key: ${{ steps.release-tree-cache.outputs.cache-primary-key }}
+
+      - name: Lua QA and test suite (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py lua-qa
+
+      - name: Lua QA and test suite (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $env:LUNET_BUILD_DIR = "build/release"
+          xmake lint
+          if ($LASTEXITCODE -ne 0) { throw "xmake lint failed" }
+          xmake check
+          if ($LASTEXITCODE -ne 0) { throw "xmake check failed" }
+          xmake test
+          if ($LASTEXITCODE -ne 0) { throw "xmake test failed" }
+
+      - name: Restore socket-stress build tree
+        id: stress-tree-cache
+        if: env.FULL_PATH == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/stress
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-debug-trace-tree-v1-${{ hashFiles('src/**', 'ext/**', 'include/**', 'test/**', 'xmake.lua', '.mise.toml') }}-${{ hashFiles('contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-debug-trace-tree-v1-
+
+      - name: Socket regression suite (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows'
+        timeout-minutes: 1
+        run: python3 tooling/ci/workflow.py stress
+
+      - name: Socket regression suite (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        timeout-minutes: 1
+        shell: pwsh
+        run: |
+          $env:LUNET_BUILD_DIR = "build/stress"
+          xmake stress
+          if ($LASTEXITCODE -ne 0) { throw "socket regression suite failed" }
+
+      - name: Save socket-stress build tree
+        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.stress-tree-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/stress
+          key: ${{ steps.stress-tree-cache.outputs.cache-primary-key }}
+
+      - name: Restore embed-scripts build tree
+        id: embed-tree-cache
+        if: env.FULL_PATH == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/embed
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-release-embed-tree-v1-${{ hashFiles('src/**', 'ext/**', 'include/**', 'examples/**', 'bin/generate_embed_scripts.lua', 'xmake.lua', '.mise.toml') }}-${{ hashFiles('contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-release-embed-tree-v1-
+
+      - name: Embed scripts smoke (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py embed
+
+      - name: Embed scripts smoke (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          xmake f -c -m release -o build/embed --lunet_embed_scripts=y --lunet_embed_scripts_dir=examples -y
+          if ($LASTEXITCODE -ne 0) { throw "embed configure failed" }
+          xmake build lunet-bin
+          if ($LASTEXITCODE -ne 0) { throw "embed build failed" }
+          if (-not (Test-Path .tmp/generated/lunet_embed_scripts_blob.h)) { throw "embedded script header missing" }
+
+      - name: Save embed-scripts build tree
+        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.embed-tree-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/embed
+          key: ${{ steps.embed-tree-cache.outputs.cache-primary-key }}
+
+      - name: Restore ASan/EasyMem build tree
+        id: asan-tree-cache
+        if: env.FULL_PATH == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: build/asan
+          key: ${{ matrix.target_key }}-${{ runner.arch }}-asan-easy-memory-tree-v1-${{ hashFiles('src/**', 'ext/**', 'include/**', 'test/**', 'xmake.lua', '.mise.toml') }}-${{ hashFiles('contributing/deps/debian.sh', 'contributing/deps/macos.sh', 'contributing/deps/windows.ps1') }}-${{ env.VCPKG_COMMIT }}-${{ steps.platform.outputs.image || steps.platform-windows.outputs.image }}
+          restore-keys: |
+            ${{ matrix.target_key }}-${{ runner.arch }}-asan-easy-memory-tree-v1-
+
+      - name: Configure and build EasyMem + ASan (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py asan-build
+
+      - name: Configure and build EasyMem + ASan (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          xmake f -c -m debug -o build/asan --lunet_trace=y --lunet_verbose_trace=n --asan=y --easy_memory=y -y
+          if ($LASTEXITCODE -ne 0) { throw "ASan configure failed" }
+          foreach ($target in @("lunet-bin", "lunet-sqlite3")) {
+            xmake build $target
+            if ($LASTEXITCODE -ne 0) { throw "xmake build $target failed" }
+          }
+
+      - name: Run EasyMem + ASan tests (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows'
+        run: python3 tooling/ci/workflow.py asan-test
+
+      - name: Run EasyMem + ASan tests (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath 2>$null
+          if ($vsPath) {
+            $asanDirs = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "clang_rt.asan_dynamic-x86_64.dll" -ErrorAction SilentlyContinue | ForEach-Object { $_.DirectoryName } | Select-Object -Unique
+            foreach ($dir in $asanDirs) { $env:PATH = "$dir;$env:PATH" }
+          }
+          $lunet = Get-ChildItem -Path build/asan -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found" }
+          $env:LIGHT_DB_STRESS_OPS = "20"
+          & $lunet.FullName test/ci_easy_memory_db_stress.lua
+          if ($LASTEXITCODE -ne 0) { throw "DB stress failed (exit $LASTEXITCODE)" }
+
+      - name: Heavy unseeded fuzz (Unix)
+        if: env.FULL_PATH == 'true' && runner.os != 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.run_fuzz == true)
+        timeout-minutes: 60
+        run: python3 tooling/ci/workflow.py fuzz
+
+      - name: Heavy unseeded fuzz (Windows)
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/v') || inputs.run_fuzz == true)
+        timeout-minutes: 60
+        shell: pwsh
+        run: |
+          $lunet = Get-ChildItem -Path build/asan -Recurse -Filter "lunet-run.exe" | Select-Object -First 1
+          if (-not $lunet) { throw "lunet-run.exe not found" }
+          $seed = (Get-Date).ToUniversalTime().ToUnixTimeSeconds() % 4294967295 + 1
+          $env:LUNET_FUZZ_SEED = "$seed"
+          $env:LUNET_FUZZ_BUDGET = "50000"
+          $env:ASAN_OPTIONS = "detect_leaks=0"
+          & $lunet.FullName bin/fuzz-nightly.lua
+          if ($LASTEXITCODE -ne 0) { throw "fuzz failed (exit $LASTEXITCODE)" }
+
+      - name: Save ASan/EasyMem build tree
+        if: env.FULL_PATH == 'true' && github.event_name == 'push' && steps.asan-tree-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/asan
+          key: ${{ steps.asan-tree-cache.outputs.cache-primary-key }}
+
+      - name: Save xmake installation
+        if: github.event_name == 'push' && steps.xmake-install-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/xmake-install
+          key: ${{ steps.xmake-install-cache.outputs.cache-primary-key }}
+
+      - name: Save xmake package cache
+        if: github.event_name == 'push' && steps.xmake-package-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.xmake-package-path.outputs.path || steps.xmake-package-path-windows.outputs.path }}
+            ~/.xmake/repositories
+          key: ${{ steps.xmake-package-cache.outputs.cache-primary-key }}
+
+      - name: Save LuaLS
+        if: github.event_name == 'push' && steps.luals-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/luals
+          key: ${{ steps.luals-cache.outputs.cache-primary-key }}
+
+      - name: Save release tooling
+        if: matrix.target_key == 'linux-amd64' && github.event_name == 'push' && steps.release-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/release-tools
+          key: ${{ steps.release-tools-cache.outputs.cache-primary-key }}
+
+      - name: Save Lua QA rocks
+        if: runner.os != 'Windows' && github.event_name == 'push' && steps.lua-qa-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.luarocks
+          key: ${{ steps.lua-qa-cache.outputs.cache-primary-key }}
+
+      - name: Save Windows Lua QA toolchain
+        if: env.FULL_PATH == 'true' && runner.os == 'Windows' && github.event_name == 'push' && steps.windows-lua-qa-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.lunet-qa-tools
+            ~/.lunet-qa-luajit
+            ~/.luarocks
+          key: ${{ steps.windows-lua-qa-cache.outputs.cache-primary-key }}
+
+      - name: Save apt archives
+        if: runner.os == 'Linux' && github.event_name == 'push' && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tmp/apt-cache
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+
+      - name: Save Homebrew downloads
+        if: runner.os == 'macOS' && github.event_name == 'push' && steps.brew-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: ${{ steps.brew-cache.outputs.cache-primary-key }}
+
+      - name: Save vcpkg binary cache
+        if: runner.os == 'Windows' && github.event_name == 'push' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.tmp/vcpkg-binary-cache
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+      - name: Save Rust toolchains
+        if: github.event_name == 'push' && steps.rustup-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.rustup
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
+
+      - name: Save lnt_shared target cache
+        if: github.event_name == 'push' && steps.lnt-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ext/lnt_shared/target
+          key: ${{ steps.lnt-target-cache.outputs.cache-primary-key }}
+
+      - name: Save jsonic target cache
+        if: github.event_name == 'push' && steps.jsonic-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ext/jsonic/target
+          key: ${{ steps.jsonic-target-cache.outputs.cache-primary-key }}
+
+      - name: Save crypto target cache
+        if: github.event_name == 'push' && steps.crypto-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ext/crypto/target
+          key: ${{ steps.crypto-target-cache.outputs.cache-primary-key }}
+
+      - name: Save PAXE target cache
+        if: github.event_name == 'push' && steps.paxe-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ext/paxe/target
+          key: ${{ steps.paxe-target-cache.outputs.cache-primary-key }}
+
+  publish:
+    name: Publish release (all nine assets)
+    needs: [detect-changes, build]
+    if: needs.detect-changes.outputs.publishable == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect-changes.outputs.release_sha }}
+          fetch-depth: 0
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Record platform image identity
+        id: platform
+        run: python3 tooling/ci/workflow.py platform-id
+      - name: Restore release tooling
+        uses: actions/cache/restore@v4
+        with:
+          path: .tmp/release-tools
+          fail-on-cache-miss: true
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+      - name: Activate release tooling
+        run: bash contributing/deps/release-tools.sh activate .tmp/release-tools
+      - name: Verify release identity
+        env:
+          LUNET_RELEASE_SHA: ${{ needs.detect-changes.outputs.release_sha }}
+        run: python3 tooling/ci/workflow.py verify-release-identity
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-artifacts
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LUNET_RELEASE_TAG: ${{ needs.detect-changes.outputs.release_tag }}
+        run: python3 tooling/ci/workflow.py publish-notes
+      - name: Stage and verify all assets
+        id: preflight
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LUNET_RELEASE_TAG: ${{ needs.detect-changes.outputs.release_tag }}
+          LUNET_RELEASE_SHA: ${{ needs.detect-changes.outputs.release_sha }}
+        run: python3 tooling/ci/workflow.py stage-assets
+      - name: Create release with all nine assets
+        if: steps.preflight.outputs.release_present != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.detect-changes.outputs.release_tag }}
+          name: ${{ needs.detect-changes.outputs.release_tag }}
+          target_commitish: ${{ needs.detect-changes.outputs.release_sha }}
+          body_path: .tmp/release-notes.md
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          files: |
+            release-staged/lunet-linux-amd64.tar.gz
+            release-staged/lunet-linux-arm64.tar.gz
+            release-staged/lunet-macos.tar.gz
+            release-staged-windows/lunet-windows-amd64.zip
+            release-staged/lunet-linux-amd64-sdk.tar.gz
+            release-staged/lunet-linux-arm64-sdk.tar.gz
+            release-staged/lunet-macos-sdk.tar.gz
+            release-staged-windows/lunet-windows-amd64-sdk.zip
+            release-staged/lunet_fetch_release_${{ needs.detect-changes.outputs.release_tag }}.lua
+      - name: Verify final release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LUNET_RELEASE_TAG: ${{ needs.detect-changes.outputs.release_tag }}
+          LUNET_RELEASE_SHA: ${{ needs.detect-changes.outputs.release_sha }}
+        run: python3 tooling/ci/workflow.py verify-final
 
   build-gate:
     name: Build gate
-    needs: [detect-changes, setup-matrix, build, stress, embed-scripts, easy-memory, lua-qa, fuzz, release-identity, publish]
+    needs: [detect-changes, build, publish]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Aggregate required results
         env:
           DETECT: ${{ needs.detect-changes.result }}
           DOCS_ONLY: ${{ needs.detect-changes.outputs.docs_only }}
-          SETUP: ${{ needs.setup-matrix.result }}
           BUILD: ${{ needs.build.result }}
-          STRESS: ${{ needs.stress.result }}
-          EMBED: ${{ needs.embed-scripts.result }}
-          EASYMEM: ${{ needs.easy-memory.result }}
-          LUAQA: ${{ needs.lua-qa.result }}
-          FUZZ: ${{ needs.fuzz.result }}
-          RELID: ${{ needs.release-identity.result }}
-          PUB: ${{ needs.publish.result }}
-        run: |
-          if [[ "$DETECT" != "success" ]]; then
-            echo "Change detection failed: $DETECT"
-            exit 1
-          fi
-          if [[ "$DOCS_ONLY" == "true" ]]; then
-            echo "Documentation-only change; expensive build jobs skipped."
-            exit 0
-          fi
-          for result in "$SETUP" "$BUILD" "$STRESS" "$EMBED" "$EASYMEM" "$LUAQA"; do
-            if [[ "$result" != "success" ]]; then
-              echo "Required job result: $result"
-              exit 1
-            fi
-          done
-          # Conditional jobs: skipped is a legitimate state on PRs and
-          # non-tag pushes (fuzz and publish only run on tag pushes or
-          # explicit dispatch).
-          for result in "$FUZZ" "$RELID" "$PUB"; do
-            if [[ "$result" != "success" && "$result" != "skipped" ]]; then
-              echo "Conditional job result: $result"
-              exit 1
-            fi
-          done
+          PUBLISHABLE: ${{ needs.detect-changes.outputs.publishable }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: python3 tooling/ci/workflow.py aggregate-gate

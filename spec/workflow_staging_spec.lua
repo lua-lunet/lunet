@@ -1,15 +1,15 @@
--- Guards the release/build workflow staging lists against rot: every
--- static path the workflows reference must exist in the tree. Platform-
+-- Guards the unified build workflow's staging lists against rot: every
+-- static path the workflow references must exist in the tree. Platform-
 -- variant build artifacts (target/release/*) are exempt — each is produced
 -- by the workflow's own build steps on its own runner, so a missing local
--- copy is expected, not stale. This check exists because release.yml once
--- staged a loader file from a directory it had long since moved out of,
--- and both the staging failure and the missing crypto build were only
--- visible in CI logs.
+-- copy is expected, not stale. This check exists because the release
+-- staging once copied a loader file from a directory it had long since
+-- moved out of, and both the staging failure and the missing crypto build
+-- were only visible in CI logs.
 describe("workflow staging paths", function()
   it("references only paths that exist in the tree", function()
     local workflows = {}
-    for _, name in ipairs({ "build.yml", "release.yml" }) do
+    for _, name in ipairs({ "build.yml" }) do
       table.insert(workflows, ".github/workflows/" .. name)
     end
 

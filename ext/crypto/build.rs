@@ -40,6 +40,21 @@ fn link_pkg_config() {
              {stderr}"
         );
     }
+    // Argon2id floor: the pwhash_str surface depends on crypto_pwhash_str
+    // emitting $argon2id$ strings, which requires libsodium >= 1.0.15. A
+    // plain version check against the platform's own metadata - not a pin,
+    // not a rebuild.
+    let version = Command::new("pkg-config")
+        .args(["--atleast-version=1.0.15", "libsodium"])
+        .output()
+        .unwrap_or_else(|e| panic!("lunet-crypto build.rs: failed to run pkg-config: {e}"));
+    if !version.status.success() {
+        let stderr = String::from_utf8_lossy(&version.stderr);
+        panic!(
+            "lunet-crypto build.rs: the system libsodium is older than 1.0.15 \
+             (the Argon2id floor for crypto_pwhash_str): {stderr}"
+        );
+    }
     let flags = String::from_utf8_lossy(&output.stdout);
     let mut words = flags.split_whitespace();
     while let Some(word) = words.next() {

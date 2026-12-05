@@ -262,6 +262,18 @@ via `liblunet_crypto`. `lunet/liblunet_crypto.*` (the cdylib), `lunet/paxe.lua`
 and `lunet/jsonic.lua` (the dependencies) ship alongside it; see
 [docs/RELEASE-LAYOUT.md](RELEASE-LAYOUT.md).
 
+## Patching
+
+`liblunet_crypto` links the system **shared** libsodium on every platform
+(so/dylib on Linux/macOS, sodium.dll's import library on Windows) - never a
+static copy, exactly like the C driver extensions. A distro/Homebrew/vcpkg
+libsodium security update therefore reaches deployed lunet binaries at the OS
+level; no rebuild is required. Consumers must install the runtime package, not
+the `-dev` variant: Debian/Ubuntu `libsodium23`, macOS `brew install
+libsodium`, Windows `sodium.dll` on `PATH`. The build requires the linked
+libsodium to provide Argon2id (>= 1.0.15); the KAT suite
+(`spec/security_spec.lua`) pins the `$argon2id$` hash prefix on every run.
+
 ## Tests
 
 `spec/security_spec.lua` covers: the primitive known-answer vectors (FIPS

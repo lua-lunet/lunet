@@ -171,6 +171,10 @@ HMAC 密钥以普通 Lua 字符串数据跨越 FFI - 不受保护。本接口用
 
 `lunet/security.lua` 与 `sqlite3.lua` 并排随每个发布压缩包发布 - 一个没有自己二进制产物的 Lua 模块；其加密由 libsodium 提供，经 `liblunet_crypto` 链接。`lunet/liblunet_crypto.*`（cdylib）、`lunet/paxe.lua` 和 `lunet/jsonic.lua`（依赖项）随其一同发布；见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)。
 
+## 安全补丁
+
+`liblunet_crypto` 在每个平台上都链接系统的**共享** libsodium（Linux/macOS 上的 so/dylib，Windows 上 sodium.dll 的导入库）——绝不静态拷贝，与 C 驱动扩展完全一致。因此发行版/Homebrew/vcpkg 的 libsodium 安全更新会在操作系统层面直接作用于已部署的 lunet 二进制，无需重新构建。消费者必须安装运行时软件包（而非 `-dev` 变体）：Debian/Ubuntu 的 `libsodium23`、macOS 的 `brew install libsodium`、Windows 上将 `sodium.dll` 置于 `PATH`。构建要求所链接的 libsodium 提供 Argon2id（>= 1.0.15）；KAT 套件（`spec/security_spec.lua`）在每次运行中钉死 `$argon2id$` 哈希前缀。
+
 ## 测试
 
 `spec/security_spec.lua` 覆盖：原语已知答案向量（FIPS 180-4 的 SHA-256、独立实现的 HMAC-SHA-256、base64 变体值与 RFC 4648 向量、Argon2id 往返与错误约定）、基于原始 secret、由独立实现计算的 HMAC 已知答案向量（RFC 4231 测试用例 1 和 2 逐字走原始密钥路径，用例 5 和 7 走标准的先哈希密钥路径，以及针对固定 JWT 签名输入、外部计算的短 secret 签名）、子密钥派生标签不通过验证的负向钉死、逐字节篡改拒绝、base64url RFC 4648 向量与二进制往返、JWT 编码/解码往返（包括使用短原始 secret 的标准库令牌）、`exp` 策略、alg 混淆防御，、bearer 提取验证的各类别，以及每个指名错误字符串。当 `liblunet_crypto`（或 jsonic 的原生解码器）尚未构建时，测试套件会干净地 pend。

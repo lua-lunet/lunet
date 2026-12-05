@@ -72,7 +72,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .tmp/release-tools
-          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}-${{ steps.platform.outputs.image }}
+          key: ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-${{ hashFiles('contributing/deps/release-tools.sh', 'contributing/deps/qa-rocks.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-release-tools-v1-
       - name: Install release tooling

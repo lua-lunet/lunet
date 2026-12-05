@@ -107,3 +107,15 @@ package("libsodium")
         return fetch_info(installed_tree(), {"sodium", "libsodium"}, package:name(), true, nil)
     end)
 package_end()
+
+-- Register the project-local packages as system requirements. This makes
+-- xmake invoke the on_fetch hooks above instead of trying a repository
+-- package or silently producing a requirement without compiler flags.
+add_requires("luajit", {alias = "luajit", system = true})
+add_requires("libuv", {alias = "libuv", system = true})
+add_requires("zlib", {alias = "zlib", system = true})
+add_requires("sqlite3", {alias = "sqlite3", optional = true, system = true})
+add_requires("mysql", {alias = "mysql", optional = true, system = true})
+add_requires("pq", {alias = "pq", optional = true, system = true})
+add_requires("curl", {alias = "curl", optional = true, system = true})
+add_requires("libsodium", {alias = "libsodium", optional = true, system = true})

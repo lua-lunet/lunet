@@ -399,8 +399,7 @@ brew install libsodium      # lunet.security
 
 macOS 上不存在非版本化符号链接问题；Homebrew 已提供正确的 `*.dylib` 名称。
 
-**Windows**：核心运行时无需额外的系统软件包。
-数据库驱动（`postgres.dll`、`mysql.dll`、`sqlite3core.dll`）
-链接各自的客户端库，如果你 `require()` 它们，则需要单独安装
-并确保在 `PATH` 中可用。`lunet.security` 同样需要 `sodium.dll`
-（libsodium）位于 `PATH`。
+**Windows**：发布压缩包包含已发布可执行文件和扩展所需的 vcpkg 客户端库、
+`sodium.dll` 以及 MSVC 运行时 DLL。将其解压为一个目录并从该目录运行
+`lunet-run.exe`；不需要构建机的 vcpkg 路径，也不需要另外安装数据库或加密
+DLL。源码构建仍需要对应的 vcpkg 运行时树。

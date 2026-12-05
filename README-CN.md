@@ -33,8 +33,10 @@ tar -xzf lunet-macos.tar.gz
 ./lunet-run path/to/app.lua
 ```
 
-（Windows 用户：下载并解压 `lunet-windows-amd64.zip`。）共享库引用由你
-操作系统已有的运行时包满足 - 在 Debian/Ubuntu 上：`libluajit-5.1-2
+（Windows 用户：下载并解压 `lunet-windows-amd64.zip`。）Windows 压缩包会
+携带其中可执行文件和扩展所需的 vcpkg 与 MSVC 运行时 DLL；从解压目录启动
+时不需要把构建机的 vcpkg `bin` 目录放入 `PATH`。在 Linux/macOS 上，共享库
+引用由操作系统已有的运行时包满足 - 在 Debian/Ubuntu 上：`libluajit-5.1-2
 libuv1 zlib1g`，再为你实际 `require()` 的每个扩展装一个运行时包（例如
 SQLite 驱动装 `libsqlite3-0`，`lunet.httpc` 装 `libcurl4`）。完整的依赖
 清单与平台说明见：[docs/RELEASE-LAYOUT-CN.md](docs/RELEASE-LAYOUT-CN.md)。

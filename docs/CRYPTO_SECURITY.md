@@ -266,11 +266,12 @@ and `lunet/jsonic.lua` (the dependencies) ship alongside it; see
 
 `liblunet_crypto` links the system **shared** libsodium on every platform
 (so/dylib on Linux/macOS, sodium.dll's import library on Windows) - never a
-static copy, exactly like the C driver extensions. A distro/Homebrew/vcpkg
-libsodium security update therefore reaches deployed lunet binaries at the OS
-level; no rebuild is required. Consumers must install the runtime package, not
-the `-dev` variant: Debian/Ubuntu `libsodium23`, macOS `brew install
-libsodium`, Windows `sodium.dll` on `PATH`. The build requires the linked
+static copy, exactly like the C driver extensions. The Windows release archive
+ships sodium.dll and its transitive runtime dependencies beside `lunet-run`,
+so it runs without the build machine's vcpkg `bin` directory on `PATH`; source
+builds still need the matching runtime package. On Linux/macOS, consumers must
+install the runtime package, not the `-dev` variant: Debian/Ubuntu
+`libsodium23`, macOS `brew install libsodium`. The build requires the linked
 libsodium to provide Argon2id (>= 1.0.15); the KAT suite
 (`spec/security_spec.lua`) pins the `$argon2id$` hash prefix on every run.
 

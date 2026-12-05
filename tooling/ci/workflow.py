@@ -230,7 +230,7 @@ def find_one(root: Path, name: str) -> Path:
     for match in sorted(root.rglob(name)):
         if ".deps" in match.parts:
             continue
-        if match.is_file() and os.access(match, os.X_OK):
+        if match.is_file():
             return match
     raise SystemExit(f"not found under {root}: {name}")
 

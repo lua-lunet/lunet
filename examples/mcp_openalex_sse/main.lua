@@ -16,7 +16,7 @@
 --
 -- Loopback only: this server binds 127.0.0.1 and nothing else.
 
-local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
+local script_dir = debug.getinfo(1, "S").source:match("^@(.+)[/\\\\][^/\\\\]+$") or "."
 package.path = script_dir .. "/?.lua;" .. package.path
 
 local lunet = require("lunet")

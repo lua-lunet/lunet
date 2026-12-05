@@ -59,10 +59,14 @@ local results = {}
 -- ------------------------------------------------------------------
 
 local binname = plat == "windows" and "lunet-run.exe" or "lunet-run"
-local binpath = path.join(builddir, binname)
-if not os.isfile(binpath) then
-    fail("binary not found: " .. binpath)
+-- Locate the binary recursively under the build root: the normalized
+-- build/release tree and the default xmake layout can nest the
+-- platform/arch/mode directories differently per target.
+local binmatches = os.files(path.join(builddir, "**", binname))
+if #binmatches == 0 then
+    fail("binary not found under " .. builddir .. ": " .. binname)
 end
+local binpath = binmatches[1]
 
 if plat == "linux" then
     local out = run_tool("readelf -h '" .. binpath .. "'")
@@ -143,7 +147,8 @@ elseif plat == "windows" then
     check_image(binpath, "lunet-run")
 
     -- Every ext shared module
-    local extdir = path.join(builddir, "lunet")
+    local extdirs = os.dirs(path.join(builddir, "**", "lunet"))
+    local extdir = extdirs[1] or path.join(builddir, "lunet")
     for _, dll in ipairs(os.files(path.join(extdir, "*.dll"))) do
         check_image(dll, path.filename(dll))
     end
@@ -155,10 +160,11 @@ end
 -- Every ext shared module (.so) references the stack protector
 -- ------------------------------------------------------------------
 
-local extdir = path.join(builddir, "lunet")
+local extdirs = os.dirs(path.join(builddir, "**", "lunet"))
+local extdir = extdirs[1] or path.join(builddir, "lunet")
 -- The core runtime module (lunet.so) sits beside the binary; the ext
 -- modules live in the lunet/ module directory.
-local sofiles = os.files(path.join(builddir, "*.so"))
+local sofiles = os.files(path.join(builddir, "**", "*.so"))
 for _, f in ipairs(os.files(path.join(extdir, "*.so"))) do
     table.insert(sofiles, f)
 end

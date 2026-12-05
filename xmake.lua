@@ -310,11 +310,10 @@ local function keg_options(keg, opts)
     return opts
 end
 
--- Core dependencies (required)
+-- Core dependencies (required). Windows wiring lives in
+-- xmake-windows.lua, included below; the pkgconfig:: branches are Unix.
 if is_plat("windows") then
-    add_requires("vcpkg::luajit", {alias = "luajit"})
-    add_requires("vcpkg::libuv", {alias = "libuv"})
-    add_requires("vcpkg::zlib", {alias = "zlib"})
+    includes("xmake-windows.lua")
 else
     add_requires("pkgconfig::luajit", {alias = "luajit"})
     add_requires("pkgconfig::libuv", {alias = "libuv"})
@@ -329,9 +328,7 @@ end
 -- NOTE: these are optional packages; xmake may prompt to install them.
 -- Use `xmake f -y` to auto-confirm.
 if is_plat("windows") then
-    add_requires("vcpkg::sqlite3", {alias = "sqlite3", optional = true})
-    add_requires("vcpkg::libmysql", {alias = "mysql", optional = true})
-    add_requires("vcpkg::libpq", {alias = "pq", optional = true})
+    -- Driver wiring lives in xmake-windows.lua
 else
     add_requires("pkgconfig::sqlite3", {alias = "sqlite3", optional = true})
     add_requires("pkgconfig::mysqlclient", keg_options("mysql-client", {alias = "mysql", optional = true}))
@@ -340,7 +337,7 @@ end
 
 -- HTTP client dependencies (optional)
 if is_plat("windows") then
-    add_requires("vcpkg::curl", {alias = "curl", optional = true})
+    -- Driver wiring lives in xmake-windows.lua
 else
     add_requires("pkgconfig::libcurl", keg_options("curl", {alias = "curl", optional = true}))
 end
@@ -352,7 +349,7 @@ end
 -- add_requires below is the declarative parity layer and the gate probe
 -- for the lunet_ext_crypto option.
 if is_plat("windows") then
-    add_requires("vcpkg::libsodium", {alias = "libsodium", optional = true})
+    -- Crypto wiring lives in xmake-windows.lua
 else
     add_requires("pkgconfig::libsodium", keg_options("libsodium", {alias = "libsodium", optional = true}))
 end

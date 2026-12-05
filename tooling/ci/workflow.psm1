@@ -171,6 +171,7 @@ function Set-WorkflowReleaseConfiguration {
     "VCPKG_DEFAULT_TRIPLET=x64-windows" >> $env:GITHUB_ENV
     "CL=/MP" >> $env:GITHUB_ENV
     "CI=true" >> $env:GITHUB_ENV
+    "$env:GITHUB_WORKSPACE/vcpkg/installed/x64-windows/bin" >> $env:GITHUB_PATH
     xmake f -m release -o build/release --lunet_trace=n --lunet_verbose_trace=n -y
     if ($LASTEXITCODE -ne 0) { throw "release configure failed" }
 }
@@ -287,7 +288,51 @@ function New-WorkflowRuntimeArchive {
     $DocExcludes = @("CONTRIBUTING-INTERNALS.md", "CONTRIBUTING-INTERNALS-CN.md", "BADGES.md", "BADGES-CN.md", "EASY_MEMORY_REPORT.md", "EASY_MEMORY_REPORT-CN.md", "WORKFLOW.md", "WORKFLOW-CN.md", "XMAKE_INTEGRATION.md", "XMAKE_INTEGRATION-CN.md", "index.md", "index-CN.md", "SUMMARY.md")
     Get-ChildItem -Path docs -Filter *.md | Where-Object { $DocExcludes -notcontains $_.Name } | ForEach-Object { Copy-Item $_.FullName $dist }
     Copy-Item -Recurse types (Join-Path $dist "types")
+    Copy-WorkflowRuntimeDependencies $dist
     Compress-Archive -Path (Join-Path $dist "*") -DestinationPath $env:RUNTIME_ARCHIVE -Force
+}
+
+# Runs dumpbin /dependents over the shipped binaries and copies every
+# non-system DLL they import from the vcpkg installation tree into the
+# archive root, so the archive boots without the vcpkg bin directory on
+# PATH. A dependency that exists in the tree but is not copied fails
+# the packaging step here instead of shipping a broken archive.
+function Copy-WorkflowRuntimeDependencies {
+    param(
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+    $root = $env:VCPKG_ROOT
+    $triplet = $env:VCPKG_DEFAULT_TRIPLET
+    if (-not $root -or -not $triplet) { throw "VCPKG_ROOT/VCPKG_DEFAULT_TRIPLET are not set" }
+    $bin = Join-Path (Join-Path $root "installed") (Join-Path $triplet "bin")
+    if (-not (Test-Path $bin)) { throw "vcpkg bin directory missing: $bin" }
+    $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+    if (-not $vsPath) { throw "Visual Studio installation not found" }
+    $dumpbin = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+    if (-not $dumpbin) { throw "dumpbin.exe (Hostx64/x64) not found under $vsPath" }
+    $systemDlls = @(
+        "kernel32", "user32", "gdi32", "shell32", "advapi32", "ole32", "oleaut32",
+        "ws2_32", "iphlpapi", "userenv", "psapi", "crypt32", "secur32", "dbghelp",
+        "ntdll", "msvcrt", "ucrtbase", "msvcp140", "vcruntime140", "vcruntime140_1",
+        "bcrypt", "ncrypt", "comdlg32", "shlwapi", "winmm", "version", "normaliz"
+    )
+    $needed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in (Get-ChildItem -Path $Destination -Recurse -Include *.dll, *.exe | ForEach-Object { $_.FullName })) {
+        $out = & $dumpbin.FullName /dependents $file | Out-String
+        foreach ($match in [regex]::Matches($out, '(?m)^\s+(\S+\.dll)\s*$', 'IgnoreCase')) {
+            $name = $match.Groups[1].Value
+            if ($name -like 'api-ms-win-*') { continue }
+            if ($systemDlls -contains ($name -replace '\.dll$', '')) { continue }
+            [void]$needed.Add($name)
+        }
+    }
+    foreach ($name in $needed) {
+        $source = Join-Path $bin $name
+        if (-not (Test-Path $source)) { throw "runtime dependency missing from $bin`: $name" }
+        Copy-Item $source (Join-Path $Destination $name)
+    }
+    Write-Host "runtime dependency closure: $($needed.Count) DLLs copied from $bin"
 }
 
 function New-WorkflowSdkArchive {
@@ -307,7 +352,10 @@ function New-WorkflowSdkArchive {
 function Test-WorkflowRuntimeArchive {
     $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
     Expand-Archive -Path $env:RUNTIME_ARCHIVE -DestinationPath $verify -Force
-    $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
+    # Standalone proof: scrub the vcpkg bin directory from PATH so the
+    # archive boots exactly like an end user's machine. Everything the
+    # binaries import must ship inside the archive.
+    $env:PATH = (($env:PATH -split ';' | Where-Object { $_ -notmatch 'vcpkg' }) -join ';')
     $required = @(
         "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",
         "lunet\jsonic.lua", "lunet\dkjson-encode-v2.10.lua", "lunet\lunet_jsonic.dll",
@@ -461,6 +509,7 @@ Export-ModuleMember -Function @(
     'Test-WorkflowSqliteSmoke',
     'Test-WorkflowHttpcSmoke',
     'New-WorkflowRuntimeArchive',
+    'Copy-WorkflowRuntimeDependencies',
     'New-WorkflowSdkArchive',
     'Test-WorkflowRuntimeArchive',
     'Test-WorkflowSdkArchive',

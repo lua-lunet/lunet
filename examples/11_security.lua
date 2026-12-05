@@ -10,7 +10,10 @@
 -- Users: alice@example.com and bob@example.com; password = the email.
 --
 -- Run: xmake build-release && xmake build-crypto && \
+--      export LUNET_CRYPTO_LIB=$PWD/ext/crypto/target/release/liblunet_crypto.dylib && \
 --      "$LUNET_BIN" examples/11_security.lua
+-- Use the .so spelling on Linux; on a release archive no env var is
+-- needed because the cdylib ships co-located in lunet/.
 -- Then in another shell:
 --   curl -s -X POST localhost:18084/login \
 --        -H 'Content-Type: application/json' \

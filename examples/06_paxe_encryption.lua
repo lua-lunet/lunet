@@ -31,7 +31,7 @@ just Lua strings (ciphertext); they survive the identity switch.
 
 Prerequisites:
   - Build the PAXE extension:  xmake build-paxe
-  - AES-256-GCM hardware path via libsodium. If this host lacks it,
+  - AES-256-GCM hardware path (CPU feature). If this host lacks it,
     paxe.init() reports it and this example prints SKIP and exits 0 —
     PAXE refuses to substitute another cipher.
 
@@ -121,11 +121,11 @@ local function main()
   local s0 = paxe.stats()
 
   -- ==========================================================================
-  log("info", "Step 1: paxe.init() — libsodium, AES-256-GCM, core-dump suppression")
+  log("info", "Step 1: paxe.init() — crypto core, AES-256-GCM, core-dump suppression")
   -- ==========================================================================
   local init_ok, init_err = paxe.init()
   if not init_ok then
-    -- A host property (no AES-GCM hardware path in this libsodium build),
+    -- A host property (no AES-GCM hardware path on this CPU),
     -- not a failure of PAXE or of this script: skip cleanly.
     print("SKIP: " .. tostring(init_err))
     os.exit(0)

@@ -31,7 +31,7 @@ lunet's execution model — not OS threads.
 
 Prerequisites:
   - Build the PAXE extension:  xmake build-paxe
-  - AES-256-GCM hardware path via libsodium; without it this script
+  - AES-256-GCM hardware path (CPU feature); without it this script
     prints SKIP and exits 0 (PAXE refuses a software fallback).
 
 Environment variables:

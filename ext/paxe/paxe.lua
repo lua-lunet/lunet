@@ -41,7 +41,7 @@
 -- are below; the plaintext drop has its own counter (rx_plaintext).
 --
 -- KEY MATERIAL: all keys live in the Rust keystore (guarded, mlocked,
--- zeroed-on-drop libsodium allocations). The 32-byte string passed to
+-- zeroed-on-drop crypto allocations). The 32-byte string passed to
 -- keystore_set transits the Lua VM unguarded  -  see docs/PAXE.md "Lua API"
 -- for the honest statement of that limitation.
 
@@ -192,11 +192,11 @@ function M.version()
   return ffi.string(C.lunet_paxe_version())
 end
 
---- Initialise the module: libsodium + the AES-256-GCM hardware
+--- Initialise the module: the crypto core + the AES-256-GCM hardware
 --- requirement. Idempotent. Returns true, or nil, message when this
---- host/libsodium build lacks the hardware path (PAXE cannot operate).
+--- host build lacks the hardware path (PAXE cannot operate).
 ---@return true|nil ok `true` on success
----@return string|nil error Message when this host/libsodium build has no hardware AES path
+---@return string|nil error Message when this host build has no hardware AES path
 function M.init()
   local rc = C.lunet_paxe_init()
   if rc ~= RC_OK then return check_rc(rc) end

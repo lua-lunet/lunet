@@ -23,8 +23,8 @@
 ---PAXE (Packet Encryption)  -  AES-256-GCM authenticated datagram encryption.
 ---
 ---Implemented as a zero-dependency Rust cdylib (`ext/paxe`) loaded over LuaJIT
----FFI; it is not linked into `lunet-run`. Requires libsodium with a hardware
----AES-256-GCM path  -  `init()` reports a plain error where that is unavailable.
+---FFI; it is not linked into `lunet-run`. Requires the hardware AES-256-GCM
+---path  -  `init()` reports a plain error where that is unavailable.
 ---
 ---Keys are addressed by `(peer, epoch)`, never by a bare key id, and are held
 ---in guarded, locked, zero-on-drop memory owned by Rust. Call `set_local_id()`
@@ -53,10 +53,10 @@ paxe.MAX_PAYLOAD_DEK = nil
 ---@return string version
 function paxe.version() end
 
----Initialize libsodium and assert the AES-256-GCM hardware requirement.
+---Initialize the crypto core and assert the AES-256-GCM hardware requirement.
 ---Idempotent.
 ---@return true|nil ok `true` on success
----@return string|nil error Message when this host/libsodium build has no hardware AES path
+---@return string|nil error Message when this host has no hardware AES path
 ---@usage
 ---```lua
 ---local paxe = require("lunet.paxe")

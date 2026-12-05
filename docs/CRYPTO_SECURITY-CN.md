@@ -1,12 +1,13 @@
-# Security：HMAC + JWT 扩展模块
+# Security：加密原语 + HMAC + JWT 扩展模块
 
-`lunet.security` 是一个可选的 Lua 封装，为 lunet 应用提供每个 Web 应用都需要的认证令牌层：HMAC-SHA-256 签名/验证、base64url 辅助函数，以及 JWT HS256（`encode` / `decode`）。
+`lunet.security` 是一个可选的 Lua 模块，为 lunet 应用提供加密原语和每个 Web 应用都需要的认证令牌层：七个 libsodium 原语（SHA-256、HMAC-SHA-256、randombytes、base64 编解码、Argon2id 密码哈希）、HMAC-SHA-256 签名/验证、base64url 辅助函数，以及 JWT HS256（`encode` / `decode`）。
 
-关键在于加密出自谁之手：每一个加密的字节级操作都来自 libsodium，经 FFI（`liblunet_crypto`，通过 `lunet.sodium`）调用 - 封装层自身不实现任何加密。它在 Lua 中做的唯一组合是基于 `lunet.sodium.sha256` 按 RFC 2104 构造 HMAC-SHA-256（一个密钥填充步骤 - 见下文"密钥处理"），claims JSON 则通过 `lunet.jsonic` 完成。
+关键在于加密出自谁之手：每一个加密的字节级操作都来自 libsodium，经 FFI（`liblunet_crypto`）调用 - 封装层自身不实现任何加密。它在 Lua 中做的唯一组合是基于 `lunet.security.sha256` 按 RFC 2104 构造任意密钥长度的 HMAC-SHA-256（一个密钥填充步骤 - 见下文"密钥处理"），claims JSON 则通过 `lunet.jsonic` 完成。
 
 ## 概览
 
-- `security.crypto` - 基于 `lunet.sodium` 的 HMAC-SHA-256 `sign` / `verify`（常数时间比较）以及无填充 base64url `b64url_encode` / `b64url_decode`。
+- `lunet.security` 原语 - SHA-256、HMAC-SHA-256、`random`、base64 编解码、Argon2id `pwhash_str` / `pwhash_str_verify`，以及 `BYTES` 和 `BASE64_VARIANT_*` 常量。
+- `security.crypto` - HMAC-SHA-256 `sign` / `verify`（常数时间比较）以及无填充 base64url `b64url_encode` / `b64url_decode`。
 - `security.jwt` - 基于 `security.crypto` + `lunet.jsonic` 的 HS256 `encode` / `decode`：规范化的 `{alg="HS256", typ="JWT"}` 头部、类型检查的头部与 claims、常数时间签名验证、强制 `exp`。外加用于提取并验证 `Authorization` 头的 `bearer` 辅助函数。
 
 ## 依赖与加载
@@ -15,23 +16,44 @@
 
 | 依赖 | 何时 | 原因 |
 |------------|------|-----|
-| libsodium（经 `liblunet_crypto`） | 始终需要 - `lunet.sodium` 在加载时 require | HMAC-SHA-256 与 base64 原语 |
+| libsodium（经 `liblunet_crypto`） | 始终需要 - 加载时即 require | 七个原语；其余功能都在其之上组合 |
 | `lunet.jsonic` | 仅 JWT - 首次使用时加载 | claims JSON 编解码；其加载器随本模块一起打包在压缩包中（其原生解码器在所有平台构建） |
 
-在发布压缩包中，各加载器并排位于 `lunet/` 目录下，通过运行时的 `lunet/?.lua` 路径条目解析 - 见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)。在仓库内或任何 LuaJIT 程序中，直接加载文件：
+在发布压缩包中，加载器与 cdylib 并排位于 `lunet/` 目录下，通过运行时的 `lunet/?.lua` 路径条目解析 - 见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)。在仓库内或任何 LuaJIT 程序中，直接加载文件：
 
 ```lua
 local security = require("lunet.security")
 local crypto, jwt = security.crypto, security.jwt
 ```
 
-当 `lunet.sodium` 找不到 `liblunet_crypto` 时（用 `xmake build-crypto` 构建），`require("lunet.security")` 会直接失败；缺少 `lunet.jsonic` 只会在首次使用时以一个指名依赖的错误打断 `jwt.*`。
+当 `liblunet_crypto` 无法找到时（用 `xmake build-crypto` 构建），`require("lunet.security")` 会直接失败；缺少 `lunet.jsonic` 只会在首次使用时以一个指名依赖的错误打断 `jwt.*`。
+
+## 加密原语
+
+七个原语是独立 crypto cdylib（`liblunet_crypto`）之上的一次性、无状态函数，该库像其他操作系统库一样链接系统 libsodium。哈希与随机输出都是**原始二进制字符串**（哈希函数为 32 字节，random 为 `n` 字节）。Hex 格式化是调用者的职责。
+
+| 函数 | 用途 | libsodium 原语 |
+|----------|---------|---------------------|
+| `security.sha256(data)` | 校验和、内容摘要 | `crypto_hash_sha256` |
+| `security.hmac_sha256(data, key)` | JWT HS256 原语、MAC（密钥恰好 32 字节） | `crypto_auth_hmacsha256` |
+| `security.random(n)` | 不可预测字节（id、盐、nonce） | `randombytes_buf` |
+| `security.base64_encode(data, variant)` | 按变体编码 base64 | `sodium_bin2base64` |
+| `security.base64_decode(data, variant)` | 按变体解码 base64 | `sodium_base642bin` |
+| `security.pwhash_str(password, opts?)` | Argon2id 密码哈希（默认交互式限制；`opts.opslimit`/`opts.memlimit` 覆盖） | `crypto_pwhash_str` |
+| `security.pwhash_str_verify(password, hash)` | Argon2id 密码验证 | `crypto_pwhash_str_verify` |
+
+- `security.BYTES` - `sha256` 与 `hmac_sha256` 输出的摘要/标签大小（32），从所链接库的分配中读取。
+- `security.BASE64_VARIANT_ORIGINAL`（1）、`..._ORIGINAL_NO_PADDING`（3）、`..._URLSAFE`（5）、`..._URLSAFE_NO_PADDING`（7）- 供 `base64_encode` / `base64_decode` 使用的 libsodium 宏值。`URLSAFE_NO_PADDING` 就是 JWT 画像：令牌在头部中传输，绝不携带 `=`。用户代码里不要把它们重写成裸整数。
+
+错误约定：畸形参数会抛出错误（调用脚本的 bug）；操作性失败（libsodium 初始化失败 - 环境属性）返回 `nil, message`。
+
+在发布压缩包中，加载器与 cdylib 并排位于 `lunet/` 下：当库被移动到别处时，`LUNET_CRYPTO_LIB` 可覆盖 cdylib 路径。
 
 ## Lua API（`lunet.security`）
 
 ### `security.crypto.sign(data, key) -> tag`
 
-基于原始 secret 八位组的 HMAC-SHA-256，在 `lunet.sodium.sha256` 之上按 RFC 2104 组合而成。返回原始 32 字节标签 - 对任何密钥长度都与普通 HMAC-SHA-256 逐位一致。
+基于原始 secret 八位组的 HMAC-SHA-256，在 `lunet.security.sha256` 之上按 RFC 2104 组合而成。返回原始 32 字节标签 - 对任何密钥长度都与普通 HMAC-SHA-256 逐位一致。
 
 `key` 可以是任何非空字符串 - 见下文"密钥处理"。畸形参数会抛出错误；操作失败（libsodium 无法初始化）返回 `nil, message`。
 
@@ -41,11 +63,11 @@ local crypto, jwt = security.crypto, security.jwt
 
 ### `security.crypto.b64url_encode(data) -> b64`
 
-编码为无填充 base64url - 即 JWT 规格：URL 安全字母表（`-`、`_`），无 `=` 填充 - 使用 `lunet.sodium` 的 URLSAFE 变体。畸形参数会以底层库的诊断信息抛出，与 `lunet.sodium` 本身一致。
+编码为无填充 base64url - 即 JWT 规格：URL 安全字母表（`-`、`_`），无 `=` 填充 - 使用 `lunet.security` 的 URLSAFE 变体。畸形参数会以底层库的诊断信息抛出，与 `lunet.security` 本身一致。
 
 ### `security.crypto.b64url_decode(data) -> bytes`
 
-通过同一变体将无填充 base64url 解码回字节。畸形输入会以底层库的诊断信息抛出（即 `lunet.sodium.base64_decode` 的约定） - `jwt.decode` 会将其转换为指名 `malformed` 的错误，因为令牌字节是不可信输入；直接调用者则保留抛出行为。
+通过同一变体将无填充 base64url 解码回字节。畸形输入会以底层库的诊断信息抛出（即 `lunet.security.base64_decode` 的约定） - `jwt.decode` 会将其转换为指名 `malformed` 的错误，因为令牌字节是不可信输入；直接调用者则保留抛出行为。
 
 ### `security.jwt.encode(payload, secret, opts?) -> token`
 
@@ -104,7 +126,7 @@ local claims, kind = security.jwt.bearer(auth_header, secret, { "Bearer", "Token
 
 HS256 遵循 RFC 7518：HMAC-SHA-256 的密钥就是**原始 secret 八位组** - 标准 JWT 库用来签名和验证的正是这些字节。本模块产生的和接受的标签恰好就是这些标签，secret 长度不限。
 
-libsodium 的 `crypto_auth_hmacsha256` 将 HMAC 密钥固定为恰好 32 字节，而 `lunet.sodium` 刻意拒绝任何其他长度，而不是悄悄填充或截断 - 因此本模块在 `lunet.sodium.sha256` 之上用 Lua 组合 HMAC-SHA-256（仍是 libsodium 的哈希，经 FFI），遵循 RFC 2104：
+libsodium 的 `crypto_auth_hmacsha256` 将 HMAC 密钥固定为恰好 32 字节，而 `lunet.security.hmac_sha256` 刻意拒绝任何其他长度，而不是悄悄填充或截断 - 因此 `crypto.sign` 在 `lunet.security.sha256` 之上用 Lua 组合 HMAC-SHA-256（仍是 libsodium 的哈希，经 FFI），遵循 RFC 2104：
 
 - **长于 64 字节块的密钥先做哈希** - 这是标准自身的归约，长密钥产生的标签与普通 HMAC-SHA-256 完全一致；
 - **其余任何密钥按原样使用**，按 HMAC 自身的填充方式零填充到块大小 - 这正是短 secret（`"Jefe"`、`"secret"`、二十个 `0x0b` 字节）能验证标准库所签发标签的原因。
@@ -141,13 +163,21 @@ local function auth_user(header)
 end
 ```
 
+## 安全边界
+
+HMAC 密钥以普通 Lua 字符串数据跨越 FFI - 不受保护。本接口用于普通原语（校验和、JWT HS256、密码），而非密钥托管。cdylib 通过显式句柄绑定：同一进程内用户自行加载的 libsodium 无法截获查找，也不整体导出 libsodium 命名空间（避免与用户加载的 sodium 产生符号冲突）。该 cdylib 初始化自己的 libsodium 实例；同一进程若还加载了 PAXE cdylib，则运行着第二个实例，两者的 `random` 抽取不是同一个发生器（两者熵都来自操作系统 CSPRNG）。
+
 ## 打包
 
-`lunet/security.lua` 与 `sqlite3.lua` 并排随每个发布压缩包发布 - 一个没有自己二进制产物的 Lua 模块；其加密由 libsodium 提供，经 `liblunet_crypto` 链接。`lunet/sodium.lua`、`lunet/paxe.lua` 和 `lunet/jsonic.lua`（依赖项）随其一同发布；见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)。
+`lunet/security.lua` 与 `sqlite3.lua` 并排随每个发布压缩包发布 - 一个没有自己二进制产物的 Lua 模块；其加密由 libsodium 提供，经 `liblunet_crypto` 链接。`lunet/liblunet_crypto.*`（cdylib）、`lunet/paxe.lua` 和 `lunet/jsonic.lua`（依赖项）随其一同发布；见 [docs/RELEASE-LAYOUT-CN.md](RELEASE-LAYOUT-CN.md)。
+
+## 安全补丁
+
+`liblunet_crypto` 在每个平台上都链接系统的**共享** libsodium（Linux/macOS 上的 so/dylib，Windows 上 sodium.dll 的导入库）——绝不静态拷贝，与 C 驱动扩展完全一致。因此发行版/Homebrew/vcpkg 的 libsodium 安全更新会在操作系统层面直接作用于已部署的 lunet 二进制，无需重新构建。消费者必须安装运行时软件包（而非 `-dev` 变体）：Debian/Ubuntu 的 `libsodium23`、macOS 的 `brew install libsodium`、Windows 上将 `sodium.dll` 置于 `PATH`。构建要求所链接的 libsodium 提供 Argon2id（>= 1.0.15）；KAT 套件（`spec/security_spec.lua`）在每次运行中钉死 `$argon2id$` 哈希前缀。
 
 ## 测试
 
-`spec/security_spec.lua` 覆盖：基于原始 secret、由独立实现计算的 HMAC 已知答案向量（RFC 4231 测试用例 1 和 2 逐字走原始密钥路径，用例 5 和 7 走标准的先哈希密钥路径，以及针对固定 JWT 签名输入、外部计算的短 secret 签名）、子密钥派生标签不通过验证的负向钉死、逐字节篡改拒绝、base64url RFC 4648 向量与二进制往返、JWT 编码/解码往返（包括使用短原始 secret 的标准库令牌）、`exp` 策略、alg 混淆防御，、bearer 提取验证的各类别，以及每个指名错误字符串。当 `liblunet_crypto`（或 jsonic 的原生解码器）尚未构建时，测试套件会干净地 pend。
+`spec/security_spec.lua` 覆盖：原语已知答案向量（FIPS 180-4 的 SHA-256、独立实现的 HMAC-SHA-256、base64 变体值与 RFC 4648 向量、Argon2id 往返与错误约定）、基于原始 secret、由独立实现计算的 HMAC 已知答案向量（RFC 4231 测试用例 1 和 2 逐字走原始密钥路径，用例 5 和 7 走标准的先哈希密钥路径，以及针对固定 JWT 签名输入、外部计算的短 secret 签名）、子密钥派生标签不通过验证的负向钉死、逐字节篡改拒绝、base64url RFC 4648 向量与二进制往返、JWT 编码/解码往返（包括使用短原始 secret 的标准库令牌）、`exp` 策略、alg 混淆防御，、bearer 提取验证的各类别，以及每个指名错误字符串。当 `liblunet_crypto`（或 jsonic 的原生解码器）尚未构建时，测试套件会干净地 pend。
 
 ## 参考
 
@@ -156,4 +186,7 @@ end
 - RFC 4648 - Base16、Base32 与 Base64 数据编码（URL 安全规格）
 - RFC 7518 - JSON Web 算法（HS256：对原始 secret 八位组做 HMAC-SHA-256）
 - RFC 7515/7519 - JSON Web 签名 / JSON Web 令牌
-- [docs/SODIUM-CN.md](SODIUM-CN.md) - 底层原语及其安全边界（HMAC 密钥以普通 Lua 字符串数据跨越 FFI）
+- [libsodium 文档 - SHA-2](https://doc.libsodium.org/hashing/sha-2)
+- [libsodium 文档 - HMAC-SHA-2](https://doc.libsodium.org/advanced/hmac-sha2)
+- [libsodium 文档 - 生成随机数据](https://doc.libsodium.org/generating_random_data)
+- [libsodium 文档 - Base64](https://doc.libsodium.org/helpers/base64)

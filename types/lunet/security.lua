@@ -1,32 +1,142 @@
 ---@meta
 
----lunet.security  -  a Lua wrapper over libsodium (via liblunet_paxe,
----through lunet.sodium): SHA-256 and the URLSAFE base64 variants are
----libsodium's, reached through the FFI; HMAC-SHA-256 is composed in
----Lua on lunet.sodium.sha256 per RFC 2104, and claims JSON goes
----through lunet.jsonic.
----Requires lunet.sodium at load time; lunet.jsonic is jwt-only and
+---lunet.security  -  the libsodium primitives (SHA-256, HMAC-SHA-256,
+---random, base64, Argon2id pwhash) plus HMAC-SHA-256 sign/verify,
+---base64url, and JWT HS256.
+---
+---The primitives are libsodium's, reached through the FFI from the
+---standalone cdylib `liblunet_crypto`; HMAC-SHA-256 for arbitrary key
+---lengths is composed in Lua on `security.sha256` per RFC 2104, and
+---claims JSON goes through lunet.jsonic.
+---Requires liblunet_crypto at load time; lunet.jsonic is jwt-only and
 ---loaded on first use. See `docs/CRYPTO_SECURITY.md`.
 ---
----Error convention (same shape as lunet.sodium): malformed arguments
----raise (bugs in the calling script); token CONTENT is untrusted input
----and jwt.decode reports it as nil plus an error string naming the
----failure kind: malformed / sig / exp.
+---Error convention: malformed arguments raise (bugs in the calling
+---script); operational failures (libsodium could not be initialised)
+---return nil plus a message. Token CONTENT is untrusted input and
+---jwt.decode reports it as nil plus an error string naming the failure
+---kind: malformed / sig / exp.
 ---
 ---Key handling: RFC 7518 HS256  -  the HMAC key is the RAW secret
----octets, composed per RFC 2104 on lunet.sodium.sha256 (a key longer
----than the 64-byte block is hashed first, every other key is used
----as-is and zero-padded to the block, exactly as HMAC pads). Tags are
----bit-identical to plain HMAC-SHA-256 for every key length  -  a short
----secret never sees a subkey derivation.
+---octets. `hmac_sha256` (the primitive) fixes the key at 32 bytes;
+---`crypto.sign` composes HMAC-SHA-256 per RFC 2104 on
+---`security.sha256` for any key length (a key longer than the 64-byte
+---block is hashed first, every other key is used as-is and zero-padded
+---to the block, exactly as HMAC pads). Tags are bit-identical to plain
+---HMAC-SHA-256 for every key length  -  a short secret never sees a
+---subkey derivation.
 local security = {}
 
----HMAC/base64url helpers over lunet.sodium.
+---Digest/tag size in bytes of `sha256` and `hmac_sha256` outputs (32).
+---@type integer
+security.BYTES = nil
+
+---One-shot SHA-256. Returns the raw 32-byte digest.
+---Malformed arguments raise; an operational failure (libsodium init)
+---returns nil, message.
+---@param data string Data to hash
+---@return string digest 32 raw bytes
+---@return string|nil error Set only on operational failure
+---@usage
+---```lua
+---local security = require("lunet.security")
+---local d = security.sha256("abc")
+---```
+function security.sha256(data) end
+
+---One-shot HMAC-SHA-256  -  the JWT HS256 primitive. `key` must be
+---exactly 32 bytes (libsodium's fixed key size; a wrong length raises).
+---The key crosses the FFI as ordinary Lua string data  -  unguarded.
+---For arbitrary-length keys use `crypto.sign`.
+---@param data string Data to authenticate
+---@param key string Exactly 32 bytes
+---@return string tag 32 raw bytes
+---@return string|nil error Set only on operational failure
+---@usage
+---```lua
+---local security = require("lunet.security")
+---local sig = security.hmac_sha256(payload, key32)
+---```
+function security.hmac_sha256(data, key) end
+
+---Draw `n` unpredictable bytes from the cdylib's CSPRNG. `n` is a
+---non-negative integer; 0 returns the empty string.
+---@param n integer Number of bytes to draw
+---@return string bytes n raw bytes
+---@return string|nil error Set only on operational failure
+---@usage
+---```lua
+---local security = require("lunet.security")
+---local nonce = security.random(12)
+---```
+function security.random(n) end
+
+---Encode `data` to base64 with the linked library's own transform.
+---`variant` selects the alphabet and padding policy from the
+---`security.BASE64_VARIANT_*` constants. Malformed arguments (non-string
+---data, unknown variant) raise; an operational failure returns
+---nil, message.
+---@param data string Bytes to encode
+---@param variant integer One of the BASE64_VARIANT constants
+---@return string b64 Encoded text
+---@return string|nil error Set only on operational failure
+---@usage
+---```lua
+---local security = require("lunet.security")
+---local b64 = security.base64_encode(data, security.BASE64_VARIANT_URLSAFE_NO_PADDING)
+---```
+function security.base64_encode(data, variant) end
+
+---Decode base64 back to bytes with the linked library's own transform.
+---The URL-safe variants accept either padded or unpadded input, per the
+---library. Malformed input or an unknown variant raises with the
+---library's diagnostic. The result is binary: its length, not a NUL,
+---says where it ends.
+---@param data string Encoded text
+---@param variant integer One of the BASE64_VARIANT constants
+---@return string bytes Decoded bytes
+---@return string|nil error Set only on operational failure
+---@usage
+---```lua
+---local security = require("lunet.security")
+---local bin = security.base64_decode(token, security.BASE64_VARIANT_URLSAFE_NO_PADDING)
+---```
+function security.base64_decode(data, variant) end
+
+---Base64 variant selection for `base64_encode` / `base64_decode`, with
+---values fixed by libsodium itself.
+---@type integer
+security.BASE64_VARIANT_ORIGINAL = nil
+
+---@type integer
+security.BASE64_VARIANT_ORIGINAL_NO_PADDING = nil
+
+---@type integer
+security.BASE64_VARIANT_URLSAFE = nil
+
+---@type integer
+security.BASE64_VARIANT_URLSAFE_NO_PADDING = nil
+
+---Argon2id password hashing (interactive limits by default).
+---@param password string
+---@param opts table|nil
+---@return string|nil hash
+---@return string|nil error
+function security.pwhash_str(password, opts) end
+
+---Verify an Argon2id password hash.
+---@param password string
+---@param hash string
+---@return boolean|nil ok
+---@return string|nil error
+function security.pwhash_str_verify(password, hash) end
+
+---HMAC/base64url helpers.
 ---@class lunet.security.crypto
 local crypto = {}
 
 ---HMAC-SHA-256 over the raw secret octets, composed per RFC 2104 on
----the existing lunet.sodium.sha256 primitive.
+---the existing lunet.security.sha256 primitive.
 ---
 ---`key` may be any non-empty string: the tag is plain HMAC-SHA-256
 ---over the raw key bytes for every length (RFC 7518 HS256). Malformed
@@ -61,9 +171,9 @@ function crypto.sign(data, key) end
 function crypto.verify(data, key, sig) end
 
 ---Encode `data` as unpadded base64url (the JWT profile) using the
----existing lunet.sodium URLSAFE base64 variant  -  the URL-safe alphabet
+---existing lunet.security URLSAFE base64 variant  -  the URL-safe alphabet
 ---(- and _) with no = padding. Malformed arguments raise with the
----underlying library's diagnostic, like lunet.sodium itself.
+---underlying library's diagnostic, like lunet.security itself.
 ---@param data string Bytes to encode
 ---@return string b64 Encoded text
 ---@return string|nil error Set only on operational failure
@@ -75,9 +185,9 @@ function crypto.verify(data, key, sig) end
 function crypto.b64url_encode(data) end
 
 ---Decode unpadded base64url back to bytes using the existing
----lunet.sodium URLSAFE base64 variant. Malformed input raises with the
+---lunet.security URLSAFE base64 variant. Malformed input raises with the
 ---underlying library's diagnostic (the same convention as
----lunet.sodium.base64_decode)  -  jwt.decode converts that into its
+---lunet.security.base64_decode)  -  jwt.decode converts that into its
 ---named "malformed" error because token bytes are untrusted input,
 ---while direct callers keep the raise.
 ---@param data string Encoded text

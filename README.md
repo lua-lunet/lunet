@@ -47,7 +47,7 @@ What is inside the archive:
 |------|-----------|
 | `lunet-run` | standalone executable - run Lua apps directly |
 | `lunet.so` | core shared library for `require("lunet")` |
-| `lunet/` | prebuilt extension modules: the `sqlite3` driver as `sqlite3core.so` + its `sqlite3.lua` loader (full reference: `ext/sqlite3/SQLITE.md`), `mysql` / `postgres` drivers + transaction wrappers, `httpc`, the Rust extensions (`lnt_shared`, `jsonic`, `paxe`, `sodium`) as `.so` / `.dylib` / `.dll` - canonical list: [docs/RELEASE-LAYOUT.md](docs/RELEASE-LAYOUT.md) |
+| `lunet/` | prebuilt extension modules: the `sqlite3` driver as `sqlite3core.so` + its `sqlite3.lua` loader (full reference: `ext/sqlite3/SQLITE.md`), `mysql` / `postgres` drivers + transaction wrappers, `httpc`, the Rust extensions (`lnt_shared`, `jsonic`, `paxe`) as `.so` / `.dylib` / `.dll` - canonical list: [docs/RELEASE-LAYOUT.md](docs/RELEASE-LAYOUT.md) |
 | `types/` | LuaCATS annotations for editor completion |
 | `*.md` | bundled docs |
 
@@ -75,9 +75,9 @@ Lunet is **modular by design**. You build only what you need:
 - **JSON** (optional Rust extension, Linux/macOS):
  - `lunet.jsonic` - dkjson-style encode/decode; decode via Rust FFI wrapping [jsonic](https://github.com/g1mv/jsonic) (`xmake build-jsonic`)
 - **Datagram encryption** (optional Rust extension, all platforms):
- - `lunet.paxe` - AES-256-GCM datagram encryption via Rust FFI, statically linking libsodium (`xmake build-paxe`; reference: [docs/PAXE.md](docs/PAXE.md))
-- **Crypto / JWT** (Lua module, no binary of its own - its crypto is libsodium reached through the FFI via `lunet.sodium` on the standalone `liblunet_crypto` cdylib):
- - `lunet.security` - HMAC-SHA-256 sign/verify, base64url, and JWT HS256 over `lunet.sodium` + `lunet.jsonic` (reference: [docs/CRYPTO_SECURITY.md](docs/CRYPTO_SECURITY.md))
+ - `lunet.paxe` - AES-256-GCM datagram encryption via Rust FFI, with the self-contained Rust crypto core compiled in (`xmake build-paxe`; reference: [docs/PAXE.md](docs/PAXE.md))
+- **Crypto / JWT** (Lua module, no binary of its own - its crypto is libsodium reached through the FFI on the standalone `liblunet_crypto` cdylib):
+ - `lunet.security` - SHA-256 / HMAC / random / base64 / pwhash primitives, HMAC-SHA-256 sign/verify, base64url, and JWT HS256 (reference: [docs/CRYPTO_SECURITY.md](docs/CRYPTO_SECURITY.md))
 
 Build one database driver, not all three. No unused dependencies. No security patches for libraries you never use.
 
@@ -131,9 +131,10 @@ binary - `xmake build <target>` is only needed when you build from source.
 | 03 | [`examples/03_db_sqlite3.lua`](examples/03_db_sqlite3.lua) | SQLite3 CRUD + the `(rw, ro)` read/write split (reads inline on the loop thread) | `xmake build lunet-sqlite3` | `"$LUNET_BIN" examples/03_db_sqlite3.lua` |
 | 04 | [`examples/04_db_mysql.lua`](examples/04_db_mysql.lua) | MySQL CRUD + prepared statements (`?`) | `xmake build lunet-mysql` + MySQL server | `"$LUNET_BIN" examples/04_db_mysql.lua` |
 | 05 | [`examples/05_db_postgres.lua`](examples/05_db_postgres.lua) | Postgres CRUD + prepared statements (`$1`) | `xmake build lunet-postgres` + Postgres server | `"$LUNET_BIN" examples/05_db_postgres.lua` |
-| 08 | [`examples/08_http.lua`](examples/08_http.lua) | HTTP server + router (`lunet.http`, `lunet.http_router`) with middleware and opt-in CORS; `lnt_shared` counters as a contrived kv store - GET reads, POST increments, PATCH adjusts | `xmake build-release` + `xmake build-lnt-shared` | `"$LUNET_BIN" examples/08_http.lua` |
+| 08 | [`examples/08_http.lua`](examples/08_http.lua) | HTTP server + router (`lunet.http`, `lunet.http_router`) with middleware and opt-in CORS; `lnt_shared` counters as a contrived kv store - GET reads, POST increments, PATCH adjusts | `xmake build-release` + `xmake build-lnt-shared` + `xmake build-jsonic`, then export `LUNET_JSONIC_LIB`/`LUNET_LNT_SHARED_LIB` (see the file header) | `"$LUNET_BIN" examples/08_http.lua` |
 | 09 | [`examples/09_jsonic_demo.lua`](examples/09_jsonic_demo.lua) | dkjson-style JSON encode/decode via Rust FFI | `xmake build-jsonic` | `"$LUNET_BIN" examples/09_jsonic_demo.lua` |
 | 10 | [`examples/mcp_openalex_sse/`](examples/mcp_openalex_sse/) | **Canonical tiny MCP server**: Streamable HTTP transport + OpenAlex API via `lunet.httpc`, no DB, loopback only, legacy-free | `xmake build lunet-httpc` + `OPEN_ALEX_API_KEY` in `.env` | `"$LUNET_BIN" examples/mcp_openalex_sse/main.lua` |
+| 11 | [`examples/11_security.lua`](examples/11_security.lua) | JWT auth in the RealWorld style: two static users, Argon2id password hashing and JWT HS256 via `lunet.security`, login + `/me` routes, loopback only | `xmake build-release` + `xmake build-crypto`, then export `LUNET_CRYPTO_LIB` (see the file header) | `"$LUNET_BIN" examples/11_security.lua` |
 
 See [`examples/README.md`](examples/README.md) - which
 signposts the complete RealWorld "Conduit" implementation at

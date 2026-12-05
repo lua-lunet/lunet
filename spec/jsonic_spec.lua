@@ -4,7 +4,7 @@
 -- dkjson 2.10 encoder and a Rust tagged-buffer decoder
 -- (liblunet_jsonic) behind one table.
 --
--- Module resolution mirrors spec/paxe_spec.lua and spec/sodium_spec.lua:
+-- Module resolution mirrors spec/paxe_spec.lua and spec/security_spec.lua:
 -- the loader is the Lua file ext/jsonic/jsonic.lua, not a C module;
 -- package.preload routes require("lunet.jsonic") to the dev-tree loader
 -- explicitly. The native library is loaded eagerly at require time, so a

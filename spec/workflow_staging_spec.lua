@@ -3,7 +3,7 @@
 -- variant build artifacts (target/release/*) are exempt — each is produced
 -- by the workflow's own build steps on its own runner, so a missing local
 -- copy is expected, not stale. This check exists because release.yml once
--- staged ext/paxe/sodium.lua for months after the file moved to ext/crypto,
+-- staged a loader file from a directory it had long since moved out of,
 -- and both the staging failure and the missing crypto build were only
 -- visible in CI logs.
 describe("workflow staging paths", function()

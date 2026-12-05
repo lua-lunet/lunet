@@ -210,7 +210,7 @@ option("lunet_ext_crypto")
     set_default(true)
     set_values("y", "n")
     set_showmenu(true)
-    set_description("Build the crypto Rust cdylib and run its specs. Disable on machines without cargo.")
+    set_description("Build the crypto Rust cdylib (lunet.security) and run its specs. Disable on machines without libsodium dev headers.")
 option_end()
 option("lunet_ext_lnt_shared")
     set_default(true)
@@ -345,6 +345,18 @@ else
     add_requires("pkgconfig::libcurl", keg_options("curl", {alias = "curl", optional = true}))
 end
 
+-- Crypto extension dependency (optional): libsodium is consumed exactly
+-- like the driver OS libraries above — pkg-config on Unix (with the
+-- Homebrew keg configdirs wiring), vcpkg on Windows. The cargo crate's
+-- build.rs performs the same discovery for its own link flags; the
+-- add_requires below is the declarative parity layer and the gate probe
+-- for the lunet_ext_crypto option.
+if is_plat("windows") then
+    add_requires("vcpkg::libsodium", {alias = "libsodium", optional = true})
+else
+    add_requires("pkgconfig::libsodium", keg_options("libsodium", {alias = "libsodium", optional = true}))
+end
+
 -- Shared library target for require("lunet")
 target("lunet")
     set_kind("shared")
@@ -434,8 +446,8 @@ target("lunet-bin")
     -- lua path entry — same convention as the sqlite3 Lua loader. The
     -- router's source file (ext/http/router.lua) installs under its
     -- module name, http_router.lua. lunet.security (ext/security/
-    -- security.lua) ships the same way: pure Lua over lunet.sodium and
-    -- lunet.jsonic, no binary of its own.
+    -- security.lua) ships the same way: pure Lua over the liblunet_crypto
+    -- cdylib and lunet.jsonic, no binary of its own.
     after_build(function (target)
         local moddir = path.join(target:targetdir(), "lunet")
         if not os.isdir(moddir) then
@@ -963,9 +975,9 @@ task("test")
         if LUNET_EXT.mysql then os.exec("xmake build lunet-mysql") end
         if LUNET_EXT.postgres then os.exec("xmake build lunet-postgres") end
         -- The Rust cdylibs (paxe, crypto) are built by their own tasks so
-        -- their specs can never silently pend: sodium/security/http-probe
-        -- go pending when liblunet_crypto is absent, paxe when
-        -- liblunet_paxe is. A machine without cargo surfaces red here,
+        -- their specs can never silently pend: paxe goes pending when
+        -- liblunet_paxe is absent, security/http-probe when
+        -- liblunet_crypto is. A machine without cargo surfaces red here,
         -- not a pending suite.
         if LUNET_EXT.paxe then os.exec("xmake build-paxe") end
         if LUNET_EXT.crypto then os.exec("xmake build-crypto") end
@@ -1037,8 +1049,8 @@ task("test")
         if not LUNET_EXT.sqlite3 then skip_specs["sqlite3_spec.lua"] = true end
         if not LUNET_EXT.mysql then skip_specs["mysql_spec.lua"] = true end
         if not LUNET_EXT.postgres then skip_specs["postgres_spec.lua"] = true end
-        if not LUNET_EXT.paxe then skip_specs["paxe_spec.lua"] = true; skip_specs["sodium_spec.lua"] = true end
-        if not LUNET_EXT.crypto then skip_specs["http_probe_spec.lua"] = true; skip_specs["security_spec.lua"] = true; skip_specs["sodium_spec.lua"] = true end
+        if not LUNET_EXT.paxe then skip_specs["paxe_spec.lua"] = true end
+        if not LUNET_EXT.crypto then skip_specs["http_probe_spec.lua"] = true; skip_specs["security_spec.lua"] = true end
         if not LUNET_EXT.jsonic then skip_specs["http_spec.lua"] = true; skip_specs["jsonic_boot_spec.lua"] = true; skip_specs["jsonic_spec.lua"] = true; skip_specs["security_spec.lua"] = true end
         if not LUNET_EXT.lnt_shared then skip_specs["lnt_shared_spec.lua"] = true end
         local spec_files = {}
@@ -1602,17 +1614,45 @@ task("test-paxe")
 task_end()
 
 -- =============================================================================
+-- crypto extension (Rust, optional) - libsodium primitives via LuaJIT FFI
+-- =============================================================================
 -- Build:   xmake build-crypto
--- Standalone libsodium-primitives cdylib (ext/crypto): SHA-256, HMAC,
--- randombytes, base64, Argon2id password hashing. Own static libsodium
--- link via its build.rs. Not linked into lunet-run. The toolchain pin
--- lives beside the crate; cargo must run with the crate dir as cwd.
+-- Test:    xmake test-crypto
+-- libsodium is consumed exactly like the C drivers' OS libraries:
+-- pkg-config on Unix (Homebrew keg configdirs included), vcpkg on
+-- Windows, via the crate's build.rs. No version pins, no source builds,
+-- no static-archive ceremony. The lunet_ext_crypto option gates the
+-- build and its specs; a host without libsodium dev headers should set
+-- --lunet_ext_crypto=n, and a host with them surfaces red here when the
+-- build fails, never a pending suite.
+
 task("build-crypto")
     set_menu {
         usage = "xmake build-crypto",
         description = "Build the crypto libsodium-primitives cdylib (ext/crypto)"
     }
-    on_run(function()
+    on_run(function ()
+        import("core.project.config", {alias = "project_config"})
+        project_config.load()
+        local v = project_config.get("lunet_ext_crypto")
+        local enabled = v == nil or v == true or v == "y" or v == "Y" or v == "1"
+        if not enabled then
+            print("[crypto] lunet_ext_crypto=n: skipping crypto build")
+            return
+        end
+        local libsodium_ok = false
+        if is_host("windows") then
+            local root = os.getenv("VCPKG_ROOT")
+            if root then
+                local triplet = os.getenv("VCPKG_DEFAULT_TRIPLET") or "x64-windows"
+                libsodium_ok = os.isdir(path.join(root, "installed", triplet, "lib"))
+            end
+        else
+            libsodium_ok = os.execv("pkg-config", {"--exists", "libsodium"}, {try = true}) == 0
+        end
+        if not libsodium_ok then
+            raise("libsodium not found (install libsodium-dev on Debian/Ubuntu, brew install libsodium on macOS, or vcpkg install libsodium:x64-windows; or configure with --lunet_ext_crypto=n)")
+        end
         local crate_dir = path.join(os.scriptdir(), "ext", "crypto")
         print("[crypto] cargo build --release ...")
         os.execv("cargo", {"build", "--release"}, {curdir = crate_dir})
@@ -1625,7 +1665,7 @@ task("test-crypto")
         usage = "xmake test-crypto",
         description = "Run the crypto crate's Rust tests (ext/crypto), debug and release profiles"
     }
-    on_run(function()
+    on_run(function ()
         local crate_dir = path.join(os.scriptdir(), "ext", "crypto")
         -- Both profiles run: panic = "abort" changes the release profile, so
         -- debug-passing tests are not proof the release profile passes.
@@ -1638,75 +1678,39 @@ task("test-crypto")
     end)
 task_end()
 
--- Re-vendor the pinned paxe-core release into ext/paxe/paxe-core (the tree
--- is byte-exact `git archive <tag>` output; the manifest beside it records
--- tag, commit and archive digest). Requires read access to the private
--- upstream repository (developer ssh keys). Usage:
---   xmake vendor-paxe                  -- re-extract the manifest's tag
---   xmake vendor-paxe --tag=vX.Y.Z     -- re-pin to a new tag + manifest
+-- Re-pin the paxe-core git dependency in ext/paxe/Cargo.toml to a released
+-- tag and refresh Cargo.lock. paxe-core is public, so this is a plain
+-- cargo git dependency (no vendored tree, no credentials). Usage:
+--   xmake vendor-paxe                  -- re-pin to the current tag (no-op)
+--   xmake vendor-paxe --tag=vX.Y.Z     -- re-pin to a new tag
 task("vendor-paxe")
     set_menu {
         usage = "xmake vendor-paxe [--tag=vX.Y.Z]",
-        description = "Vendor (or re-pin) the paxe-core release into ext/paxe/paxe-core",
+        description = "Re-pin the paxe-core git dependency (ext/paxe/Cargo.toml) to a released tag",
         options = {
-            {nil, "tag", "kv", nil, "Upstream tag to vendor (default: the manifest's)"},
+            {nil, "tag", "kv", nil, "Upstream tag to pin (default: the current one)"},
         }
     }
     on_run(function ()
         import("core.base.option")
-        local repodir = path.join(os.scriptdir(), "ext", "paxe")
-        local manifest = path.join(repodir, "paxe-core.version")
-        local vendordir = path.join(repodir, "paxe-core")
+        local manifest = path.join(os.scriptdir(), "ext", "paxe", "Cargo.toml")
+        local text = assert(io.readfile(manifest), "Cargo.toml not found: " .. manifest)
 
-        local function manifest_tag()
-            local text = io.readfile(manifest)
-            assert(text, "manifest not found: " .. manifest)
-            return assert(text:match("tag:%s*(%S+)"), "no tag in " .. manifest)
-        end
-
-        local tag = option.get("tag") or manifest_tag()
+        local current = assert(text:match('git = "https://github.com/lua-lunet/paxe-core", tag = "([^"]+)"'),
+            "no paxe-core git tag in " .. manifest)
+        local tag = option.get("tag") or current
         assert(tag:match("^v%d+%.%d+%.%d+$"), "tag must look like vX.Y.Z, got: " .. tag)
 
-        -- Fetch exactly the tag into a throwaway clone under .tmp (rule:
-        -- scratch stays repo-local), then archive it out.
-        local stamp = os.date("%Y%m%d_%H%M%S")
-        local workdir = path.join(os.scriptdir(), ".tmp", "vendor-paxe-" .. stamp)
-        os.mkdir(workdir)
-        local clone = path.join(workdir, "clone")
-        local tarball = path.join(workdir, "paxe-core.tar.gz")
-        print("[vendor-paxe] fetching tag " .. tag .. " from upstream ...")
-        os.execv("git", {"clone", "--quiet", "--depth", "1", "--branch", tag,
-            "git@github.com:lua-lunet/paxe-core.git", clone})
-        os.execv("git", {"-C", clone, "archive", "--format=tar.gz",
-            "-o", tarball, tag})
-        local commit = os.iorunv("git", {"-C", clone, "rev-list", "-n", "1", tag}):trim()
-
-        -- Replace the vendored tree (soft-delete the old one under .tmp).
-        if os.isdir(vendordir) then
-            os.mv(vendordir, path.join(workdir, "paxe-core.previous"))
+        if tag ~= current then
+            text = text:gsub('git = "https://github.com/lua-lunet/paxe-core", tag = "[^"]+"',
+                'git = "https://github.com/lua-lunet/paxe-core", tag = "' .. tag .. '"')
+            io.writefile(manifest, text)
+            print(("[vendor-paxe] re-pinned paxe-core %s -> %s"):format(current, tag))
+        else
+            print(("[vendor-paxe] paxe-core already pinned to %s"):format(tag))
         end
-        os.mkdir(vendordir)
-        os.execv("tar", {"-xzf", tarball, "-C", vendordir})
 
-        local sha = os.iorunv("shasum", {"-a", "256", tarball}):trim():match("^(%x+)")
-        io.writefile(manifest, string.format([[
-Vendored paxe-core manifest
-===========================
-
-source-repo:    git@github.com:lua-lunet/paxe-core.git
-tag:            %s
-commit:         %s
-archive-sha256: %s
-vendored-at:    %s
-
-The tree at paxe-core/ is byte-exact `git archive <tag>` output (the digest
-above is the .tar.gz of that archive). Verify or re-vendor with:
-
-    xmake vendor-paxe            -- re-extracts the pinned tag (needs upstream read access)
-    xmake vendor-paxe --tag=vX.Y.Z  -- re-pins to a new tag, updating this manifest
-]], tag, commit, sha, os.date("%Y-%m-%d")))
-        print(("[vendor-paxe] vendored %s (%s) -> %s"):format(tag, commit, vendordir))
-        print("[vendor-paxe] archive sha256: " .. sha)
-        print("[vendor-paxe] scratch left in " .. workdir .. " (inspect, then delete)")
+        os.execv("cargo", {"update", "-p", "paxe-core"}, {curdir = path.join(os.scriptdir(), "ext", "paxe")})
+        print("[vendor-paxe] Cargo.lock refreshed")
     end)
 task_end()

@@ -8,7 +8,7 @@ PAXE（Packet Encryption）是 lunet 的数据报加密扩展：为集群提供�
 
 ## 概览
 
-- 每一帧都使用 **AES-256-GCM** 认证加密，经由 libsodium（静态链接进动态库）
+- 每一帧都使用 **AES-256-GCM** 认证加密，经由 RustCrypto aes-gcm（编译进动态库）
 - **每条链路一个 32 字节预共享密钥**（按无序节点对），带外注入；线上无密钥协商，无 SRP，无证书
 - 密钥按 **(对端节点 id, epoch)** 寻址 - 5 位 epoch（0–31）随认证范围内的标志字节传输，使轮换成为一套流程而非一次切换日
 - **发送方向只有标准帧**：`paxe.seal` 在任何载荷大小下都产生标准的单接收者帧 - 不存在按大小选择模式
@@ -18,21 +18,21 @@ PAXE（Packet Encryption）是 lunet 的数据报加密扩展：为集群提供�
 
 ## 构建
 
-前置条件：Rust 工具链（rustup；`ext/paxe/rust-toolchain.toml` 锁定的版本会在首次使用时自动安装）、用于 libsodium 构建衔接的 C 编译器，以及**静态 libsodium**（`libsodium.a` / `libsodium.lib`）。paxe-core 的构建脚本依次通过 `PAXE_SODIUM_LIB_DIR`、Unix 上的 `pkg-config --libs --static libsodium`、Windows 上的 vcpkg 静态 triplet 路径定位该归档；找不到就硬失败，绝不回退到共享库。Debian/Ubuntu 的 `libsodium-dev` 和 Homebrew 的 `libsodium` 都带有该归档。
+前置条件：Rust 工具链（rustup；`ext/paxe/rust-toolchain.toml` 锁定的版本会在首次使用时自动安装）。内嵌的 paxe-core 是自包含的 Rust —— aes-gcm 与 getrandom，外加直接调用操作系统内存加固接口 —— 因此构建和运行时都不需要任何系统加密库（包括 libsodium）。
 
 ```bash
 xmake build-paxe     # 在 ext/paxe 中执行 cargo build --release
 xmake test-paxe      # 该 crate 的 FFI 边界测试套件（debug + release）
 ```
 
-构建完全离线：协议核心已内嵌在仓库中（见上文），不涉及任何 git 拉取或凭据。内嵌的树是上游锁定 tag 的 `git archive` 逐字节输出 - `xmake vendor-paxe` 可重新解包，`xmake vendor-paxe --tag=vX.Y.Z` 可重新锁定到新的上游发布版（两者都需要对私有上游仓库的读权限）。
+构建从公开上游仓库解析 paxe-core，并锁定到已发布 tag（`ext/paxe/Cargo.toml`），确切提交记录在 `Cargo.lock` 中。`xmake vendor-paxe --tag=vX.Y.Z` 可重新锁定到新的上游发布版并刷新锁定文件。
 
 ### 构建产物
 
 - `ext/paxe/target/release/liblunet_paxe.so`（Linux）、`.dylib`（macOS）、`lunet_paxe.dll`（Windows）
 - 加载器是 `ext/paxe/paxe.lua`；`LUNET_PAXE_LIB` 可覆盖它加载的库路径
-- 发布归档将两者一并打包为 `lunet/paxe.lua` 加旁边的动态库，自包含（libsodium 为静态链接）
-- libsodium 原语（SHA-256、HMAC、randombytes、base64、Argon2id）位于独立的 cdylib `liblunet_crypto` 中，由 `lunet/sodium.lua` 加载 - 见 [`SODIUM-CN.md`](SODIUM-CN.md)。PAXE 的 cdylib 只导出自己的协议 ABI；两个库不共享任何状态。
+- 发布归档将两者一并打包为 `lunet/paxe.lua` 加旁边的动态库，自包含（Rust 加密核心编译在内）
+- libsodium 原语（SHA-256、HMAC、randombytes、base64、Argon2id）位于独立的 cdylib `liblunet_crypto` 中，由 `lunet/security.lua` 加载 - 见 [`CRYPTO_SECURITY-CN.md`](CRYPTO_SECURITY-CN.md)。PAXE 的 cdylib 只导出自己的协议 ABI；两个库不共享任何状态。
 
 ## 从 lunet 视角看的线路格式
 
@@ -90,7 +90,7 @@ Prefix(9) ‖ EnvelopeNonce(12) ‖ EncryptedDEK(32) ‖ EnvelopeTag(16) ‖ Bod
 
 ### 密钥存储
 
-已安装的密钥保存在 Rust 库拥有的、带保护页、`mlock` 锁定、释放时清零的 libsodium 分配中；密钥材料从不向外穿越 FFI。`paxe.init` 注册一个 `atexit` 钩子，即使脚本从不调用 `paxe.shutdown()`，也会在正常进程退出时擦除密钥库。崩溃路径的平台差异见[安全注意事项](#安全注意事项)。
+已安装的密钥保存在 Rust 库拥有的、带保护页、`mlock` 锁定、释放时清零的加密分配中；密钥材料从不向外穿越 FFI。`paxe.init` 注册一个 `atexit` 钩子，即使脚本从不调用 `paxe.shutdown()`，也会在正常进程退出时擦除密钥库。崩溃路径的平台差异见[安全注意事项](#安全注意事项)。
 
 ## 限制
 
@@ -154,11 +154,11 @@ $$
 ## 安全注意事项
 
 1. **密钥大小与存储**：密钥恰好 32 字节，是长期共享秘密。静态保护好它们，并带外注入。
-2. **随机数处理**：每次 AES-GCM 调用（每一帧、每一个扇出信封）都使用经 libsodium 生成的全新 12 字节随机数。对集群级密钥，随机数核算也是集群级的：生日界适用于聚合调用次数，约 2^32 次调用时 96 位碰撞概率仍低于 2^-32 - 轮换策略必须按整个集群计数，而不是按单条链路。
+2. **随机数处理**：每次 AES-GCM 调用（每一帧、每一个扇出信封）都使用由加密核心的 getrandom 生成的全新 12 字节随机数。对集群级密钥，随机数核算也是集群级的：生日界适用于聚合调用次数，约 2^32 次调用时 96 位碰撞概率仍低于 2^-32 - 轮换策略必须按整个集群计数，而不是按单条链路。
 3. **认证失败**：一律按失败策略丢弃 - 绝不产生向调用方或发送方解释失败原因的错误（不构成解密预言机）。
 4. **帧头暴露**：前缀经认证但不加密。`fromId`、`toId`、`channel`、`length` 和 epoch 对被动观察者可见。
-5. **没有硬件路径就没有 PAXE**：`paxe.init()` 将 AES-256-GCM 不可用报告为错误，绝不回退到软件实现。没有硬件路径的 libsodium 构建或 CPU 无法运行此扩展 - 这是设计使然。（平台说明：Debian trixie arm64 发行版的 `libsodium` 包构建时未启用 ARM crypto-extension AES 路径，因此即使硬件支持，`init()` 也会报告不可用；修复方法是使用带 ARM CE 路径构建的 libsodium - 源码构建或 Homebrew - 而不是改动 lunet。Linux CI 正因如此从源码构建 libsodium 1.0.22。）
-6. **核心转储（平台差异）**：已安装的密钥位于带保护页、`mlock` 锁定的 libsodium 分配中。`mlock` 在所有平台上都让这些页面不进交换分区，但核心转储排除各不相同：在 Linux 上，libsodium 的 `mlock` 会设置 `MADV_DONTDUMP`；在 macOS 上没有这种排除（Darwin 没有 `MADV_DONTDUMP`）。因此 `paxe.init()` 默认对整个进程禁用核心转储（`setrlimit(RLIMIT_CORE, 0)`，仅软限制；继承的硬限制保留）。该 rlimit 是进程级的，这是合理的，因为加载 PAXE 本身就是选择加入。**调试时重新启用**：启动前设置 `LUNET_PAXE_ALLOW_CORE_DUMPS=1`（`ulimit -c unlimited`、`lldb -c /cores/...` 照常可用）；绝不要在生产节点上设置 - 在 macOS 上，崩溃会把活跃密钥材料写入核心文件。操作系统层面也有纵深防御可用（`ulimit -c 0`）。
+5. **没有硬件路径就没有 PAXE**：`paxe.init()` 将 AES-256-GCM 不可用报告为错误，绝不回退到软件实现。硬件路径是 CPU 特性门：x86_64 需要 AES-NI（`aes` + `pclmulqdq`）；aarch64 需要 ARM AES 加密扩展。没有硬件路径的 CPU 无法运行此扩展 - 这是设计使然。（这与任何系统库无关：aes-gcm 后端编译进 cdylib，因此发行版打包不影响可用性。）
+6. **核心转储（平台差异）**：已安装的密钥位于带保护页、`mlock` 锁定的加密分配中。`mlock` 在所有平台上都让这些页面不进交换分区，但没有逐分配的核心转储排除（加密核心的 `mlock` 在 Linux 上不会设置 `MADV_DONTDUMP`）。因此 `paxe.init()` 默认对整个进程禁用核心转储（`setrlimit(RLIMIT_CORE, 0)`，仅软限制；继承的硬限制保留）——这是防止崩溃把密钥材料写入磁盘的唯一机制，且跨平台一致。该 rlimit 是进程级的，这是合理的，因为加载 PAXE 本身就是选择加入。**调试时重新启用**：启动前设置 `LUNET_PAXE_ALLOW_CORE_DUMPS=1`（`ulimit -c unlimited`、`lldb -c /cores/...` 照常可用）；绝不要在生产节点上设置 - 崩溃会活跃密钥材料写入核心文件。操作系统层面也有纵深防御可用（`ulimit -c 0`）。
 
 ## Lua API（`lunet.paxe`）
 
@@ -169,7 +169,7 @@ $$
 | 函数 | 返回值 | 含义 |
 |----------|---------|---------|
 | `paxe.version()` | string | paxe-core crate 版本（`"0.1.0"`）。 |
-| `paxe.init()` | `true` \| `nil, message` | 初始化 libsodium 并要求 AES-256-GCM 硬件路径。幂等。当主机无法提供时返回 `nil, message` - PAXE 拒绝运行，绝不替换为其他密码。`init` 的第一步还会禁用进程核心转储（见[安全注意事项](#安全注意事项)）。 |
+| `paxe.init()` | `true` \| `nil, message` | 初始化加密核心并要求 AES-256-GCM 硬件路径。幂等。当主机无法提供时返回 `nil, message` - PAXE 拒绝运行，绝不替换为其他密码。`init` 的第一步还会禁用进程核心转储（见[安全注意事项](#安全注意事项)）。 |
 | `paxe.set_local_id(node_id)` | `true` | 配置本节点身份（0–65535） - 一次。未经 `shutdown()` 的第二次调用会抛出错误：静默重建密钥库会抹掉已安装的密钥。 |
 | `paxe.keystore_set(peer, epoch, key)` | `true` \| `nil, message` | 在 `epoch`（0–31）下安装与 `peer`（0–65535）共享的 32 字节密钥。覆盖已占用的槽位会擦除旧密钥。 |
 | `paxe.keystore_retire(peer, epoch)` | `true` \| `false` \| `nil, message` | 擦除一个 `(peer, epoch)` 槽位。槽位本为空时返回 `false`（信息性，不是错误）。 |
@@ -230,11 +230,11 @@ $$
 - `spec/paxe_spec.lua` - Lua 边界的行为测试套件（随 `xmake test` 运行；动态库未构建时挂起为 pending）
 - `test/smoke_paxe.lua` - 独立冒烟测试（`lunet-run test/smoke_paxe.lua`）
 - `test/run_paxe_udp_e2e.sh` - 双进程受保护 UDP 回环端到端测试
-- 线路格式本身（已知答案向量、篡改矩阵、两种帧几何）由 paxe-core 自己的 `cargo test` 套件固定，在该仓库运行 - lunet 按发布的 tag 逐字节内嵌，因此格式不可能在 lunet 发布版下悄悄改变，除非有一次经评审的 `xmake vendor-paxe` 重新锁定提交
+- 线路格式本身（已知答案向量、篡改矩阵、两种帧几何）由 paxe-core 自己的 `cargo test` 套件固定，在该仓库运行 - lunet 依赖已发布的 tag，提交记录在 `Cargo.lock` 中，因此格式不可能在 lunet 发布版下悄悄改变，除非有一次经评审的 `xmake vendor-paxe` 重新锁定提交
 
 ## 参考文献
 
 - paxe-core（协议核心与规范性线路契约）：https://github.com/lua-lunet/paxe-core（[PAXE.md](https://github.com/lua-lunet/paxe-core/blob/v0.3.1/PAXE.md)）
-- libsodium：https://doc.libsodium.org/
+- RustCrypto aes-gcm：https://crates.io/crates/aes-gcm
 - AES-256-GCM：https://en.wikipedia.org/wiki/Galois/Counter_Mode
 - Lunet 架构：见 README.md 与 AGENTS.md

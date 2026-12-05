@@ -3,8 +3,12 @@
 --   GET   /counters/:name   read a counter (0 when never set)
 --   POST  /counters/:name   increment by 1 (201)
 --   PATCH /counters/:name   adjust by {"delta": <number>}
--- Run: xmake build-release && xmake build-lnt-shared && \
+-- Run: xmake build-release && xmake build-lnt-shared && xmake build-jsonic && \
+--      export LUNET_JSONIC_LIB=$PWD/ext/jsonic/target/release/liblunet_jsonic.dylib && \
+--      export LUNET_LNT_SHARED_LIB=$PWD/ext/lnt_shared/target/release/liblnt_shared.dylib && \
 --      "$LUNET_BIN" examples/08_http.lua
+-- Use the .so spelling on Linux; on a release archive no env vars are
+-- needed because the cdylibs ship co-located in lunet/.
 local script_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
 
 local json = require("lunet.jsonic")

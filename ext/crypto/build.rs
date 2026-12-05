@@ -1,193 +1,116 @@
-//! Build script for lunet-crypto: locate a STATIC libsodium archive and
-//! link it into the cdylib. Zero crate dependencies, so this drives
-//! `pkg-config` (Unix) or probes the workspace vcpkg tree (Windows) by
-//! hand.
-//!
-//! libsodium is linked STATICALLY. This script hard-fails the build when
-//! no static archive is found; it never falls back to the shared library.
-//!
-//! Resolution order:
-//!   1. `LUNET_CRYPTO_SODIUM_LIB_DIR` env var — directory containing
-//!      `libsodium.a` (Unix) or `libsodium.lib` (Windows).
-//!   2. Unix: `pkg-config --libs --static libsodium`, parsing its `-L`
-//!      flags by hand, then verifying `libsodium.a` exists in one of the
-//!      reported directories.
-//!   3. Windows: `%VCPKG_ROOT%\installed\x64-windows\lib\libsodium.lib`,
-//!      then `<workspace>/vcpkg/installed/x64-windows/lib/libsodium.lib`.
+//! Build script for lunet-crypto: discover the system libsodium exactly
+//! like the C driver extensions discover their OS libraries. pkg-config
+//! on Unix (including Homebrew keg prefixes via PKG_CONFIG_PATH), the
+//! vcpkg tree on Windows. No version floor, no static-archive requirement,
+//! no source build: the link flags come from whatever the platform
+//! provides, so the toolchain defaults apply (shared linkage where both
+//! forms exist). Zero crate dependencies; the probes run by hand.
 
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=LUNET_CRYPTO_SODIUM_LIB_DIR");
+    println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo:rerun-if-env-changed=VCPKG_ROOT");
+    println!("cargo:rerun-if-env-changed=VCPKG_DEFAULT_TRIPLET");
 
-    let dir = locate();
-    let src = dir.join(archive_name());
-    println!("cargo:rerun-if-changed={}", src.display());
-
-    // `static=sodium` alone is NOT enough on Unix: when libsodium.a and
-    // the shared library sit in the SAME -L directory (Homebrew, Debian),
-    // the linker resolves -lsodium to the shared library. The robust
-    // zero-dep answer: copy the archive into a private OUT_DIR directory
-    // that contains NO shared library, and put only that directory on the
-    // search path.
-    let out_dir =
-        PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR is always set for build scripts"));
-    let staged = out_dir.join(archive_name());
-    if let Err(e) = std::fs::remove_file(&staged) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            panic!(
-                "lunet-crypto build.rs: failed to clear the previously staged {}: {e}",
-                staged.display()
-            );
-        }
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        link_vcpkg();
+    } else {
+        link_pkg_config();
     }
-    std::fs::copy(&src, &staged).unwrap_or_else(|e| {
+}
+
+/// Unix: ask pkg-config for the platform's libsodium link flags and hand
+/// them to rustc verbatim. This honors a PKG_CONFIG_PATH that points at
+/// keg/system .pc files, exactly like the driver targets' configdirs
+/// wiring in xmake.lua.
+fn link_pkg_config() {
+    let output = Command::new("pkg-config")
+        .args(["--libs", "libsodium"])
+        .output()
+        .unwrap_or_else(|e| panic!("lunet-crypto build.rs: failed to run pkg-config: {e}"));
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
         panic!(
-            "lunet-crypto build.rs: failed to stage {} into {}: {e}",
-            src.display(),
-            staged.display()
-        )
-    });
-    println!("cargo:rustc-link-search=native={}", out_dir.display());
-    println!("cargo:rustc-link-lib=static={}", link_name());
-    if env::var("CARGO_CFG_WINDOWS").is_ok() {
-        println!("cargo:rustc-link-lib=advapi32");
-    } else {
-        println!("cargo:rustc-link-lib=pthread");
-    }
-}
-
-fn locate() -> PathBuf {
-    let archive = archive_name();
-
-    if let Ok(dir) = env::var("LUNET_CRYPTO_SODIUM_LIB_DIR") {
-        let dir = PathBuf::from(dir);
-        if dir.join(archive).is_file() {
-            return dir;
-        }
-        fatal(&format!(
-            "LUNET_CRYPTO_SODIUM_LIB_DIR points at {}, which does not contain \
-             {archive}. Static linking is required; no shared-library fallback.",
-            dir.display()
-        ));
-    }
-
-    if env::var("CARGO_CFG_WINDOWS").is_ok() {
-        locate_vcpkg(archive)
-    } else {
-        locate_pkg_config(archive)
-    }
-}
-
-fn locate_pkg_config(archive: &str) -> PathBuf {
-    let mut search_dirs: Vec<PathBuf> = Vec::new();
-
-    if let Ok(output) = Command::new("pkg-config")
-        .args(["--libs", "--static", "libsodium"])
-        .output()
-    {
-        if output.status.success() {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let mut tokens = text.split_whitespace();
-            while let Some(tok) = tokens.next() {
-                if tok == "-L" {
-                    if let Some(dir) = tokens.next() {
-                        search_dirs.push(PathBuf::from(dir));
-                    }
-                } else if let Some(dir) = tok.strip_prefix("-L") {
-                    search_dirs.push(PathBuf::from(dir));
-                }
-            }
-        }
-    }
-
-    if let Ok(output) = Command::new("pkg-config")
-        .args(["--variable=libdir", "libsodium"])
-        .output()
-    {
-        if output.status.success() {
-            let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !dir.is_empty() {
-                search_dirs.push(PathBuf::from(dir));
-            }
-        }
-    }
-
-    for dir in &[
-        "/usr/lib/x86_64-linux-gnu",
-        "/usr/lib/aarch64-linux-gnu",
-        "/usr/lib64",
-        "/usr/lib",
-        "/usr/local/lib",
-    ] {
-        search_dirs.push(PathBuf::from(dir));
-    }
-
-    for dir in &search_dirs {
-        if dir.join(archive).is_file() {
-            return dir.clone();
-        }
-    }
-    fatal(&format!(
-        "pkg-config found libsodium but no static archive {archive} in \
-         any of: {search_dirs:?}. No shared-library fallback. Both \
-         libsodium-dev and Homebrew libsodium ship the archive; or set \
-         LUNET_CRYPTO_SODIUM_LIB_DIR."
-    ));
-}
-
-fn locate_vcpkg(archive: &str) -> PathBuf {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(root) = env::var("VCPKG_ROOT") {
-        candidates.push(
-            PathBuf::from(root)
-                .join("installed")
-                .join("x64-windows")
-                .join("lib"),
+            "lunet-crypto build.rs: pkg-config could not find libsodium \
+             (install libsodium-dev on Debian/Ubuntu or `brew install libsodium` \
+             on macOS; a Homebrew keg's pkgconfig dir belongs on PKG_CONFIG_PATH): \
+             {stderr}"
         );
     }
-    if let Ok(manifest) = env::var("CARGO_MANIFEST_DIR") {
-        candidates.push(
-            PathBuf::from(manifest)
-                .join("..")
-                .join("..")
-                .join("vcpkg")
-                .join("installed")
-                .join("x64-windows")
-                .join("lib"),
+    // Argon2id floor: the pwhash_str surface depends on crypto_pwhash_str
+    // emitting $argon2id$ strings, which requires libsodium >= 1.0.15. A
+    // plain version check against the platform's own metadata - not a pin,
+    // not a rebuild.
+    let version = Command::new("pkg-config")
+        .args(["--atleast-version=1.0.15", "libsodium"])
+        .output()
+        .unwrap_or_else(|e| panic!("lunet-crypto build.rs: failed to run pkg-config: {e}"));
+    if !version.status.success() {
+        let stderr = String::from_utf8_lossy(&version.stderr);
+        panic!(
+            "lunet-crypto build.rs: the system libsodium is older than 1.0.15 \
+             (the Argon2id floor for crypto_pwhash_str): {stderr}"
         );
     }
-    for dir in &candidates {
-        if dir.join(archive).is_file() {
-            return dir.clone();
+    let flags = String::from_utf8_lossy(&output.stdout);
+    let mut words = flags.split_whitespace();
+    while let Some(word) = words.next() {
+        if word == "-L" || word == "-l" {
+            if let Some(value) = words.next() {
+                emit_link_flag(word, value);
+            }
+        } else if let Some(dir) = word.strip_prefix("-L") {
+            println!("cargo:rustc-link-search=native={dir}");
+        } else if let Some(lib) = word.strip_prefix("-l") {
+            println!("cargo:rustc-link-lib={lib}");
         }
+        // Anything else (e.g. -framework) is left to the platform default.
     }
-    fatal(&format!(
-        "no static libsodium.lib found. Probed: {candidates:?}. Run \
-         `vcpkg install libsodium:x64-windows` or set \
-         LUNET_CRYPTO_SODIUM_LIB_DIR."
-    ));
 }
 
-fn archive_name() -> &'static str {
-    if env::var("CARGO_CFG_WINDOWS").is_ok() {
-        "libsodium.lib"
+fn emit_link_flag(kind: &str, value: &str) {
+    if kind == "-L" {
+        println!("cargo:rustc-link-search=native={value}");
     } else {
-        "libsodium.a"
+        println!("cargo:rustc-link-lib={value}");
     }
 }
 
-fn link_name() -> &'static str {
-    if env::var("CARGO_CFG_WINDOWS").is_ok() {
-        "libsodium"
+/// Windows: link from the vcpkg tree (libsodium:x64-windows), mirroring
+/// how the driver targets consume vcpkg:: packages. The dynamic triplet
+/// ships an import library for sodium.dll; the static port ships
+/// libsodium.lib — link whichever the tree provides, no static-only
+/// demand.
+fn link_vcpkg() {
+    let root = env::var("VCPKG_ROOT").expect(
+        "lunet-crypto build.rs: VCPKG_ROOT is not set (run `vcpkg install \
+         libsodium:x64-windows` and export VCPKG_ROOT)",
+    );
+    let triplet = env::var("VCPKG_DEFAULT_TRIPLET").unwrap_or_else(|_| "x64-windows".to_string());
+    let lib_dir = PathBuf::from(&root)
+        .join("installed")
+        .join(&triplet)
+        .join("lib");
+    if !lib_dir.is_dir() {
+        panic!(
+            "lunet-crypto build.rs: no vcpkg lib directory at {} (run `vcpkg install \
+             libsodium:{triplet}`)",
+            lib_dir.display()
+        );
+    }
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    if lib_dir.join("sodium.lib").is_file() {
+        println!("cargo:rustc-link-lib=dylib=sodium");
+    } else if lib_dir.join("libsodium.lib").is_file() {
+        println!("cargo:rustc-link-lib=libsodium");
     } else {
-        "sodium"
+        panic!(
+            "lunet-crypto build.rs: neither sodium.lib nor libsodium.lib in {} (run \
+             `vcpkg install libsodium:{triplet}`)",
+            lib_dir.display()
+        );
     }
-}
-
-fn fatal(msg: &str) -> ! {
-    panic!("lunet-crypto build.rs: {msg}");
 }

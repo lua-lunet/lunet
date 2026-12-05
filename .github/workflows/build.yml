@@ -17,6 +17,19 @@ name: Build
 on:
   push:
     branches: [ main, xmake ]
+    # A prose-only push (a README tweak, a docs page, release notes) used to
+    # re-run the whole four-OS matrix plus every QA leg, first on the branch and
+    # again on main. Nothing below reads markdown, so skip those pushes.
+    #
+    # This filter is deliberately on `push` ONLY. `pull_request` stays
+    # unfiltered on purpose: it is the trigger that reports the required status
+    # checks on main (ubuntu-latest, macos-latest, blacksmith-4vcpu-ubuntu-2404-arm,
+    # blacksmith-4vcpu-windows-2025, Embed scripts smoke, EasyMem QA,
+    # Lua QA (luacheck + C lint)). Filtering pull_request would leave those
+    # contexts "Expected" forever on a docs-only PR and make it unmergeable.
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -95,11 +108,11 @@ jobs:
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
   setup-matrix:
+    timeout-minutes: 20
     name: Setup build matrix
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
@@ -147,11 +160,11 @@ jobs:
           fi
 
   build:
+    timeout-minutes: 25
     name: ${{ matrix.os }}
     needs: [detect-changes, setup-matrix]
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix: ${{ fromJson(needs.setup-matrix.outputs.matrix) }}
@@ -182,14 +195,6 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
-    - name: Cache libsodium
-      id: sodium-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/libsodium
-        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
     - name: Cache Lua QA rocks
       id: lua-qa-cache
       if: runner.os == 'Linux'
@@ -201,17 +206,12 @@ jobs:
     - name: Require warm Linux caches
       if: runner.os == 'Linux' && inputs.require_warm_caches == true
       env:
-        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
         LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
       run: |
-        test "$SODIUM_CACHE_HIT" = "true"
         test "$LUA_QA_CACHE_HIT" = "true"
 
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
-      env:
-        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -330,66 +330,63 @@ jobs:
         cargo test --manifest-path ext/lnt_shared/Cargo.toml
         cargo test --manifest-path ext/jsonic/Cargo.toml
 
-    # On Linux, contributing/deps/sodium-src.sh installs a source-built
-    # libsodium (1.0.22) to the runner temp directory so the PAXE cdylib gets
-    # AES-256-GCM on ARM64 (libsodium <1.0.20 lacks ARM Crypto Extensions
-    # support, and 1.0.21 does not compile on aarch64 with GCC). macOS gets
-    # Homebrew 1.0.22; Windows gets vcpkg's. The env var is the priority-1
-    # path in paxe-core's build.rs, which is where the static-libsodium
-    # staging lives; ext/paxe has no build script of its own and inherits
-    # the core's link directives.
-    - name: Set PAXE libsodium path (Linux)
-      if: runner.os == 'Linux'
-      run: echo "PAXE_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
+    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib,
+    # built on every platform. libsodium is consumed exactly like the C
+    # drivers' OS libraries: pkg-config on Unix (Homebrew keg prefixes
+    # included), the vcpkg tree on Windows, via the crate's build.rs. No
+    # version pins, no source builds, no static-archive ceremony.
+    - name: Cache crypto artifacts
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/rust-toolchain.toml') }}
+        workspaces: ext/crypto -> target
+        cache-targets: true
+        cache-workspace-crates: true
+        cache-bin: false
+        add-rust-environment-hash-key: true
+        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST PKG_CONFIG VCPKG"
 
-    # ext/crypto links its own STATIC libsodium through its build.rs
-    # (zero crate dependencies): LUNET_CRYPTO_SODIUM_LIB_DIR is the
-    # priority-1 resolution there, ahead of pkg-config. Linux reuses the
-    # source-built 1.0.22 staged by sodium-src.sh; macOS points at the
-    # Homebrew keg (libsodium is keg-only, so its .pc file is off the
-    # default pkg-config path). Windows resolves via the vcpkg tree that
-    # the paxe build already requires.
-    - name: Set crypto libsodium path (Linux)
-      if: runner.os == 'Linux'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=${{ runner.temp }}/libsodium/lib" >> "$GITHUB_ENV"
+    - name: Build crypto Rust crate
+      working-directory: ext/crypto
+      run: cargo build --release --offline --locked
 
-    - name: Set crypto libsodium path (macOS)
-      if: runner.os == 'macOS'
-      run: echo "LUNET_CRYPTO_SODIUM_LIB_DIR=$(brew --prefix libsodium)/lib" >> "$GITHUB_ENV"
-
-    - name: Fingerprint static libsodium
-      id: sodium-fingerprint
+    # The crate's FFI known-answer tests: stop the job on a wrong
+    # primitive before a bad cdylib is packaged. On Windows the test
+    # binary loads sodium.dll, so the vcpkg bin dir goes on PATH.
+    - name: Test crypto Rust crate
+      working-directory: ext/crypto
       shell: bash
       run: |
         set -euo pipefail
-        if [[ "$RUNNER_OS" == "Linux" ]]; then
-          archive="$RUNNER_TEMP/libsodium/lib/libsodium.a"
-          if [[ ! -f "$archive" ]]; then
-            archive="/tmp/libsodium/lib/libsodium.a"
-          fi
-        elif [[ "$RUNNER_OS" == "macOS" ]]; then
-          archive="$(brew --prefix libsodium)/lib/libsodium.a"
-        else
-          archive="$GITHUB_WORKSPACE/vcpkg/installed/x64-windows/lib/libsodium.lib"
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          export PATH="$VCPKG_ROOT/installed/${VCPKG_DEFAULT_TRIPLET:-x64-windows}/bin:$PATH"
         fi
-        test -f "$archive"
-        if [[ "$RUNNER_OS" == "macOS" ]]; then
-          hash=$(shasum -a 256 "$archive" | awk '{print $1}')
-        else
-          hash=$(sha256sum "$archive" | awk '{print $1}')
-        fi
-        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+        cargo test --offline --locked
+
+    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
+    # prefix on Windows).
+    - name: Verify crypto cdylib artefact
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${{ runner.os }}" in
+          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
+          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
+          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
+        esac
+        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
+        echo "crypto cdylib OK: $ART"
 
     - name: Cache PAXE target
       uses: actions/cache@v4
       with:
         path: ext/paxe/target
-        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml', 'ext/paxe/paxe-core.version', 'ext/paxe/paxe-core/**') }}-${{ steps.sodium-fingerprint.outputs.hash }}
+        key: ${{ runner.os }}-${{ runner.arch }}-paxe-target-1.96.0-${{ hashFiles('ext/paxe/Cargo.toml', 'ext/paxe/Cargo.lock', 'ext/paxe/rust-toolchain.toml') }}
 
-    # PAXE (ext/paxe): the C ABI cdylib. The protocol core is vendored
-    # byte-exact from the upstream release tag at ext/paxe/paxe-core
-    # (see ext/paxe/paxe-core.version), so the Rust build needs no network
-    # and no credentials at all.
+    # PAXE (ext/paxe): the C ABI cdylib. The protocol core is a cargo git
+    # dependency pinned to a released tag (ext/paxe/Cargo.toml), with the
+    # commit locked in ext/paxe/Cargo.lock. The public upstream repo is a
+    # git fetch on first build, so the offline flags do not apply here.
     #
     # The three-platform claim is tested here, not asserted — this step runs
     # on Windows too, unlike the ext modules above. ext/paxe/
@@ -399,9 +396,7 @@ jobs:
     # not from --manifest-path.
     - name: Build PAXE Rust crate
       working-directory: ext/paxe
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
+      run: cargo build --release --locked
 
     # This crate's tests — the FFI boundary ones — run here, after the
     # toolchain and dependencies are in place and before the artefact is
@@ -411,14 +406,12 @@ jobs:
     #
     # SCOPE, stated plainly: the protocol tests and the known-answer
     # vectors — the primary defence against a wrong wire format — live in
-    # paxe-core and run in ITS suite, not here (a change to the vendored
-    # tree is a reviewed, locally re-runnable `xmake vendor-paxe` commit).
+    # paxe-core and run in ITS suite, not here (a re-pin of the tag is a
+    # reviewed, locally re-runnable `xmake vendor-paxe` commit).
     # The Lua-side spec still exercises the real cdylib on every run.
     - name: Test PAXE Rust crate
       working-directory: ext/paxe
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo test --offline --locked
+      run: cargo test --locked
 
     # Windows cdylib naming differs from Unix (.dll, no "lib" prefix), so
     # confirm the artefact under the expected per-platform name rather than
@@ -434,52 +427,6 @@ jobs:
         esac
         if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
         echo "PAXE cdylib OK: $ART"
-
-    - name: Cache crypto artifacts
-      uses: Swatinem/rust-cache@v2
-      env:
-        CARGO_NET_OFFLINE: "true"
-      with:
-        shared-key: ${{ runner.os }}-crypto-release-debug-${{ hashFiles('ext/crypto/Cargo.toml', 'ext/crypto/Cargo.lock', 'ext/crypto/build.rs', 'ext/crypto/rust-toolchain.toml') }}-${{ steps.sodium-fingerprint.outputs.hash }}
-        workspaces: ext/crypto -> target
-        cache-targets: true
-        cache-workspace-crates: true
-        cache-bin: false
-        add-rust-environment-hash-key: true
-        env-vars: "CARGO CC CFLAGS CXX CMAKE RUST LUNET_CRYPTO VCPKG PKG_CONFIG"
-
-    # CRYPTO (ext/crypto): the standalone libsodium-primitives cdylib —
-    # SHA-256, HMAC, randombytes, base64 and Argon2id password hashing.
-    # Same fully-offline story as paxe; zero crate dependencies. The
-    # crate-local rust-toolchain.toml pins the toolchain, with ext/crypto
-    # as the working directory so rustup resolves it.
-    - name: Build crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo build --release --offline --locked
-
-    # The crate's FFI known-answer tests, mirroring the paxe step above:
-    # stop the job on a wrong primitive before a bad cdylib is packaged.
-    - name: Test crypto Rust crate
-      working-directory: ext/crypto
-      env:
-        CARGO_NET_OFFLINE: "true"
-      run: cargo test --offline --locked
-
-    # Same per-platform cdylib naming rule as paxe (.dll, no "lib"
-    # prefix on Windows).
-    - name: Verify crypto cdylib artefact
-      shell: bash
-      run: |
-        set -euo pipefail
-        case "${{ runner.os }}" in
-          Windows) ART=ext/crypto/target/release/lunet_crypto.dll ;;
-          macOS)   ART=ext/crypto/target/release/liblunet_crypto.dylib ;;
-          *)       ART=ext/crypto/target/release/liblunet_crypto.so ;;
-        esac
-        if [ ! -f "$ART" ]; then echo "missing artefact: $ART" >&2; exit 1; fi
-        echo "crypto cdylib OK: $ART"
 
     # Same per-platform cdylib naming rule as paxe/crypto (.dll, no "lib"
     # prefix on Windows).
@@ -507,11 +454,11 @@ jobs:
     # qa-luarocks.sh). One OS job proves the gate; macOS/Windows coverage
     # is a follow-up.
     #
-    # The gate hard-builds the four Rust cdylibs itself (paxe, crypto,
+    # The gate hard-builds the Rust cdylibs itself (paxe, crypto,
     # lnt_shared, jsonic on Unix), so this step does not depend on the
     # Rust steps above for the suite to pass (cargo rebuilds are no-ops
-    # there); those steps still run first on every leg because the
-    # release archives package the cdylibs.
+    # there); those steps still run first on every leg because the release
+    # archives package the cdylibs.
     - name: Lua test suite
       if: matrix.os == 'ubuntu-latest'
       run: xmake test
@@ -600,13 +547,14 @@ jobs:
         cp ext/lnt_shared/target/release/liblnt_shared.so "$DIST_DIR/lunet/"
         cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
         cp ext/jsonic/target/release/liblunet_jsonic.so "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.so "$DIST_DIR/lunet/"
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
-        cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         cp ext/crypto/target/release/liblunet_crypto.so "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -616,7 +564,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
         cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         cp ext/security/security.lua "$DIST_DIR/lunet/"
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -654,13 +602,14 @@ jobs:
         cp ext/lnt_shared/target/release/liblnt_shared.dylib "$DIST_DIR/lunet/"
         cp ext/jsonic/jsonic.lua ext/jsonic/dkjson-encode-v2.10.lua "$DIST_DIR/lunet/"
         cp ext/jsonic/target/release/liblunet_jsonic.dylib "$DIST_DIR/lunet/"
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         cp ext/paxe/paxe.lua "$DIST_DIR/lunet/"
         cp ext/paxe/target/release/liblunet_paxe.dylib "$DIST_DIR/lunet/"
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
-        cp ext/crypto/sodium.lua "$DIST_DIR/lunet/"
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         cp ext/crypto/target/release/liblunet_crypto.dylib "$DIST_DIR/lunet/"
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -670,7 +619,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         cp ext/http/http.lua ext/http/http_context.lua ext/http/http_caps.lua "$DIST_DIR/lunet/"
         cp ext/http/router.lua "$DIST_DIR/lunet/http_router.lua"
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         cp ext/security/security.lua "$DIST_DIR/lunet/"
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -742,13 +691,14 @@ jobs:
         # dkjson encoder it wraps.
         Copy-Item ext\jsonic\jsonic.lua, ext\jsonic\dkjson-encode-v2.10.lua (Join-Path $dist "lunet")
         Copy-Item ext\jsonic\target\release\lunet_jsonic.dll (Join-Path $dist "lunet")
-        # PAXE: Lua FFI loader plus its Rust cdylib. libsodium is linked
-        # statically into the cdylib, so the archive stays self-contained.
+        # PAXE: Lua FFI loader plus its Rust cdylib. The paxe-core git
+        # dependency is self-contained Rust, so the archive stays
+        # self-contained with no system crypto library.
         Copy-Item ext\paxe\paxe.lua (Join-Path $dist "lunet")
         Copy-Item ext\paxe\target\release\lunet_paxe.dll (Join-Path $dist "lunet")
-        # lunet.sodium: the standalone libsodium-primitives cdylib plus its
-        # Lua loader (own static libsodium link, same self-contained rule).
-        Copy-Item ext\crypto\sodium.lua (Join-Path $dist "lunet")
+        # liblunet_crypto: the libsodium-primitives cdylib behind
+        # lunet.security (links the system libsodium like any other OS
+        # library). The security.lua loader is copied below.
         Copy-Item ext\crypto\target\release\lunet_crypto.dll (Join-Path $dist "lunet")
         # sqlite3 Lua loader: the public lunet.sqlite3 surface + the
         # path-keyed handle cache (the binary registers as lunet.sqlite3core).
@@ -758,7 +708,7 @@ jobs:
         # lunet.http_router (routes + middleware).
         Copy-Item ext\http\http.lua, ext\http\http_context.lua, ext\http\http_caps.lua (Join-Path $dist "lunet")
         Copy-Item ext\http\router.lua (Join-Path $dist "lunet\http_router.lua")
-        # lunet.security: pure-Lua crypto + JWT HS256 over lunet.sodium
+        # lunet.security: pure-Lua crypto + JWT HS256 over liblunet_crypto
         # and lunet.jsonic (no binary of its own).
         Copy-Item ext\security\security.lua (Join-Path $dist "lunet")
         # DB transaction wrappers: one per driver, deliberately not shared.
@@ -825,17 +775,17 @@ jobs:
         local s = paxe.stats()
         assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
         paxe.shutdown()
-        -- lunet.sodium: known-answer vectors, straight from the archive.
-        local sodium = require("lunet.sodium")
+        -- lunet.security: known-answer vectors, straight from the archive.
+        local security = require("lunet.security")
         local function hex(str)
           return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
         end
-        assert(hex(sodium.sha256("abc")) ==
+        assert(hex(security.sha256("abc")) ==
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(sodium.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
+        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
           "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#sodium.random(32) == 32 and sodium.random(32) ~= sodium.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.sodium work from packaged archive")
+        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
+        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
         LUA
         "$VERIFY_DIR/lunet-run" "$VERIFY_DIR/verify_ext.lua"
         # The archive must also carry the PAXE protocol/integration doc (it
@@ -845,9 +795,9 @@ jobs:
         ARCHIVE_LIST="$(tar -tzf "$ARCHIVE")"
         grep -q '^./PAXE.md$' <<<"$ARCHIVE_LIST"
         grep -q '^./PAXE-CN.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./SODIUM.md$' <<<"$ARCHIVE_LIST"
-        grep -q '^./SODIUM-CN.md$' <<<"$ARCHIVE_LIST"
-        echo "VERIFY OK: PAXE.md, PAXE-CN.md, SODIUM.md and SODIUM-CN.md are bundled"
+        grep -q '^./CRYPTO_SECURITY.md$' <<<"$ARCHIVE_LIST"
+        grep -q '^./CRYPTO_SECURITY-CN.md$' <<<"$ARCHIVE_LIST"
+        echo "VERIFY OK: PAXE.md, PAXE-CN.md, CRYPTO_SECURITY.md and CRYPTO_SECURITY-CN.md are bundled"
 
     # Windows twin of the verify above: extract the just-built zip and
     # exercise every Rust ext module through the packaged binary, using
@@ -861,14 +811,17 @@ jobs:
         $ErrorActionPreference = "Stop"
         $verify = Join-Path $env:RUNNER_TEMP ("lunet-verify-" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT)
         Expand-Archive -Path lunet-windows-amd64.zip -DestinationPath $verify -Force
+        # lunet_crypto.dll imports sodium.dll (vcpkg libsodium); the
+        # archive does not bundle it, so the vcpkg bin dir goes on PATH.
+        $env:PATH = "$env:VCPKG_ROOT\installed\$env:VCPKG_DEFAULT_TRIPLET\bin;$env:PATH"
         # Archive-membership guard: everything the other platforms ship.
         $required = @(
           "lunet\lnt_shared.lua", "lunet\lnt_shared.dll",
           "lunet\jsonic.lua", "lunet\dkjson-encode-v2.10.lua", "lunet\lunet_jsonic.dll",
           "lunet\paxe.lua", "lunet\lunet_paxe.dll",
-          "lunet\sodium.lua", "lunet\lunet_crypto.dll",
+          "lunet\security.lua", "lunet\lunet_crypto.dll",
           "lunet\http.lua", "lunet\http_context.lua", "lunet\http_router.lua", "lunet\http_caps.lua",
-          "PAXE.md", "PAXE-CN.md", "SODIUM.md", "SODIUM-CN.md"
+          "PAXE.md", "PAXE-CN.md", "CRYPTO_SECURITY.md", "CRYPTO_SECURITY-CN.md"
         )
         foreach ($f in $required) {
           if (-not (Test-Path (Join-Path $verify $f))) { throw "archive is missing $f" }
@@ -901,17 +854,17 @@ jobs:
         local s = paxe.stats()
         assert(type(s.rx_total) == "number" and type(s.tx_oversize) == "number")
         paxe.shutdown()
-        -- lunet.sodium: known-answer vectors, straight from the archive.
-        local sodium = require("lunet.sodium")
+        -- lunet.security: known-answer vectors, straight from the archive.
+        local security = require("lunet.security")
         local function hex(str)
           return (str:gsub(".", function(c) return string.format("%02x", c:byte()) end))
         end
-        assert(hex(sodium.sha256("abc")) ==
+        assert(hex(security.sha256("abc")) ==
           "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-        assert(hex(sodium.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
+        assert(hex(security.hmac_sha256("Hi There", string.rep("\x0b", 32))) ==
           "198a607eb44bfbc69903a0f1cf2bbdc5ba0aa3f3d9ae3c1c7a3b1696a0b68cf7")
-        assert(#sodium.random(32) == 32 and sodium.random(32) ~= sodium.random(32))
-        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.sodium work from packaged archive")
+        assert(#security.random(32) == 32 and security.random(32) ~= security.random(32))
+        print("VERIFY OK: lunet.lnt_shared + lunet.jsonic + lunet.paxe + lunet.security work from packaged archive")
         '@
         $luaPath = Join-Path $verify "verify_ext.lua"
         Set-Content -Path $luaPath -Value $lua -Encoding ASCII
@@ -1089,11 +1042,11 @@ jobs:
   # lives in its own job so the packaging job's tree stays release-only and
   # the release archives can never pick up debug binaries.
   stress:
+    timeout-minutes: 30
     name: Socket regression suite (xmake stress)
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -1105,13 +1058,6 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
-    - name: Cache libsodium
-      id: sodium-cache
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/libsodium
-        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
     - name: Cache Lua QA rocks
       id: lua-qa-cache
       uses: actions/cache@v4
@@ -1122,16 +1068,11 @@ jobs:
     - name: Require warm Linux caches
       if: inputs.require_warm_caches == true
       env:
-        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
         LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
       run: |
-        test "$SODIUM_CACHE_HIT" = "true"
         test "$LUA_QA_CACHE_HIT" = "true"
 
     - name: Install Dependencies (Linux)
-      env:
-        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Run socket regression suite
@@ -1161,14 +1102,6 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
-    - name: Cache libsodium
-      id: sodium-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/libsodium
-        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
     - name: Cache Lua QA rocks
       id: lua-qa-cache
       if: runner.os == 'Linux'
@@ -1180,17 +1113,12 @@ jobs:
     - name: Require warm Linux caches
       if: runner.os == 'Linux' && inputs.require_warm_caches == true
       env:
-        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
         LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
       run: |
-        test "$SODIUM_CACHE_HIT" = "true"
         test "$LUA_QA_CACHE_HIT" = "true"
 
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
-      env:
-        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1210,11 +1138,11 @@ jobs:
       run: test -f .tmp/generated/lunet_embed_scripts_blob.h
 
   easy-memory:
+    timeout-minutes: 30
     name: EasyMem QA (${{ matrix.os }})
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
@@ -1246,14 +1174,6 @@ jobs:
       with:
         xmake-version: "3.1.2"
 
-    - name: Cache libsodium
-      id: sodium-cache
-      if: runner.os == 'Linux'
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}/libsodium
-        key: linux-${{ runner.arch }}-libsodium-v1-${{ hashFiles('contributing/deps/sodium-src.sh') }}-static-shared-disabled
-
     - name: Cache Lua QA rocks
       id: lua-qa-cache
       if: runner.os == 'Linux'
@@ -1265,17 +1185,12 @@ jobs:
     - name: Require warm Linux caches
       if: runner.os == 'Linux' && inputs.require_warm_caches == true
       env:
-        SODIUM_CACHE_HIT: ${{ steps.sodium-cache.outputs.cache-hit }}
         LUA_QA_CACHE_HIT: ${{ steps.lua-qa-cache.outputs.cache-hit }}
       run: |
-        test "$SODIUM_CACHE_HIT" = "true"
         test "$LUA_QA_CACHE_HIT" = "true"
 
     - name: Install Dependencies (Linux)
       if: runner.os == 'Linux'
-      env:
-        SODIUM_PREFIX: ${{ runner.temp }}/libsodium
-        SODIUM_WORKDIR: ${{ runner.temp }}/libsodium-build
       run: bash contributing/deps/debian.sh --ci
 
     - name: Install Dependencies (macOS)
@@ -1399,11 +1314,11 @@ jobs:
         }
 
   lua-qa:
+    timeout-minutes: 15
     name: Lua QA (luacheck + C lint)
     needs: detect-changes
     if: needs.detect-changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v4
     - name: Install xmake

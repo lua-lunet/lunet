@@ -20,7 +20,7 @@ local TAG_OBJECT = 6
 local function find_lib()
   local env = os.getenv("LUNET_JSONIC_LIB")
   if env and env ~= "" then return env end
-  -- Platform suffix/prefix, same rule as paxe.lua and sodium.lua: Windows
+  -- Platform suffix/prefix, same rule as paxe.lua and security.lua: Windows
   -- cdylib naming differs from Unix (.dll, no "lib" prefix).
   local suffix, prefix = "so", "lib"
   if package.config:sub(1, 1) == "\\" then

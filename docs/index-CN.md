@@ -1,5 +1,8 @@
 # Lunet 文档
 
+<img class="lunet-banner lunet-banner-ayu" src="assets/banner-ayu.svg" alt="Lunet">
+<img class="lunet-banner lunet-banner-light" src="assets/banner-light.svg" alt="Lunet">
+
 Lunet 是构建于 libuv 之上、面向 LuaJIT 的高性能协程网络库。本站提供英文与简体中文的当前用户指南。
 
 [English](index.md)

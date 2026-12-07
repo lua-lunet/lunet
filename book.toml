@@ -18,7 +18,8 @@ default-theme = "ayu"
 preferred-dark-theme = "ayu"
 git-repository-url = "https://github.com/lua-lunet/lunet"
 edit-url-template = "https://github.com/lua-lunet/lunet/edit/main/{path}"
-additional-js = ["docs/tex-mj3.js"]
+additional-js = ["docs/tex-mj3.js", "docs/favicon.js"]
+additional-css = ["docs/site.css"]
 
 [output.html.search]
 enable = true

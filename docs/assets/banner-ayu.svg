@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2172 724" role="img" aria-labelledby="title desc">
+  <title id="title">Lunet</title>
+  <desc id="desc">A pale full moon with craters, followed by the Lunet wordmark — for the dark (ayu) theme.</desc>
+  <g>
+    <circle cx="362" cy="362" r="330" fill="#FEFFE5"/>
+    <circle cx="252" cy="252" r="58" fill="#E8D9B5"/>
+    <circle cx="300" cy="470" r="76" fill="#E8D9B5"/>
+    <circle cx="452" cy="238" r="48" fill="#E8D9B5"/>
+    <circle cx="470" cy="452" r="62" fill="#E8D9B5"/>
+    <circle cx="356" cy="356" r="34" fill="#E8D9B5"/>
+  </g>
+  <text x="820" y="470" font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="430" fill="#E8E8E8">Lunet</text>
+</svg>

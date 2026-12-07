@@ -1,0 +1,26 @@
+/* Lunet docs site: the dark theme is ayu recoloured to the moon's deep blue
+ * (#262A4C, sampled from the licensed artwork's background); the theme
+ * picker offers only ayu and light. */
+
+.ayu {
+  --bg: #262A4C;
+  --sidebar-bg: #1E2240;
+  --popup-bg: #232848;
+}
+
+/* Theme picker: keep only Ayu and Light. */
+.theme-popup .theme:not(#mdbook-theme-ayu):not(#mdbook-theme-light) {
+  display: none;
+}
+
+/* Banner wordmark: moon + "Lunet", swapped per theme so the moon keeps
+ * contrast (pale moon on deep blue, deep-blue moon on white). */
+img.lunet-banner {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  margin: 0 0 1em;
+}
+html.light img.lunet-banner-ayu { display: none; }
+html:not(.light) img.lunet-banner-light { display: none; }

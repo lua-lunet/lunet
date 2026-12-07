@@ -1,5 +1,8 @@
 # Lunet Documentation
 
+<img class="lunet-banner lunet-banner-ayu" src="assets/banner-ayu.svg" alt="Lunet">
+<img class="lunet-banner lunet-banner-light" src="assets/banner-light.svg" alt="Lunet">
+
 Lunet is a high-performance coroutine-based networking library for LuaJIT, built on libuv. This site contains the current user guides in English and Simplified Chinese.
 
 [简体中文](index-CN.md)
